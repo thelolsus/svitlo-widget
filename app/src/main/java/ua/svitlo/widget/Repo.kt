@@ -364,10 +364,20 @@ object Repo {
 
         // Остання подія «Світло зникло/з'явилося»: з першої сторінки каналу, а якщо там самі новини —
         // з уже збереженої історії (бот міг писати кілька днів тому)
-        val ev = msgs?.let { Parser.lastPowerEvent(it) } ?: msgs?.let {
-            cfg.events.maxByOrNull { it.at }?.let { e ->
+        // Остання подія «є/немає світла»: зі сторінки → з історії (15 днів) → збережена окремо →
+        // один раз на канал гортаємо назад до 20 сторінок / 30 днів (у каналах-групах багато інших постів)
+        val ev = msgs?.let { m ->
+            val fromPage = Parser.lastPowerEvent(m)
+            val fromHistory = cfg.events.maxByOrNull { it.at }?.let { e ->
                 Parser.PowerEvent(e.on, java.time.Instant.ofEpochMilli(e.at).atZone(KYIV), null)
             }
+            var e = fromPage ?: listOfNotNull(fromHistory, storedEvent(cfg, channel)).maxByOrNull { it.at }
+            if (e == null && m.isNotEmpty() && cfg.mark("evScan") != channel) {
+                cfg.setMark("evScan", channel)
+                e = scanBack(cfg, m) { page -> Parser.lastPowerEvent(page) }
+                e?.let { cfg.addEvents(listOf(evtNow(it.on, it.at))) }
+            }
+            e?.also { storeEvent(cfg, channel, it) }
         }
         // Графік з каналу — лише запасний, коли Yasno/ДТЕК нічого не дали на цей день
         val tgScheds = msgs?.let { Parser.tgSchedules(it) }.orEmpty()
@@ -433,13 +443,15 @@ object Repo {
         if (channel.isNotBlank()) {
             volt = msgs?.let { Parser.lastVoltage(it) }
             voltDay = msgs?.let { Parser.voltReport(it) } ?: prev?.voltDay
-            if (volt == null && prev?.volt == null && msgs != null && cfg.mark("voltScan") != channel &&
-                (voltDay != null || Parser.lastHeartbeat(msgs) != null)
-            ) {
-                cfg.setMark("voltScan", channel)
+            // Бот пише напругу лише при зміні — останнє значення зберігаємо окремо від знімка,
+            // щоб не губити його, коли знімок скидається (пересохранили канал, змінили адресу).
+            val stored = storedVolt(cfg, channel)
+            if (volt == null && prev?.volt == null && stored == null && msgs != null && cfg.mark("voltScan2") != channel) {
+                cfg.setMark("voltScan2", channel)
                 volt = findOlderVolt(cfg, msgs)
             }
-            volt = listOfNotNull(volt, prev?.volt).maxByOrNull { it.at }
+            volt = listOfNotNull(volt, prev?.volt, stored).maxByOrNull { it.at }
+            volt?.let { storeVolt(cfg, channel, it) }
         }
         val snap = Snapshot(
             volt = volt,
@@ -472,10 +484,10 @@ object Repo {
         return snap
     }
 
-    /** Один раз гортає канал назад (до ~8 днів), щоб одразу була статистика за тиждень. */
+    /** Один раз гортає канал назад (до ~8 днів, до 20 сторінок), щоб одразу була статистика за тиждень. */
     private fun backfill(cfg: Prefs, first: List<Parser.TgMsg>, now: ZonedDateTime) {
         var oldest = first
-        repeat(8) {
+        repeat(SCAN_PAGES) {
             val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return@repeat
             if (oldest.minOf { it.time }.isBefore(now.minusDays(8))) return@repeat
             val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/${cfg.channel}?before=$minId")) }.getOrNull()
@@ -487,21 +499,53 @@ object Repo {
         cfg.backfilled = true
     }
 
+    /** Остання відома напруга каналу: «канал|V|мс|u». Лише для цього ж каналу. */
+    fun storedVolt(cfg: Prefs, channel: String): Parser.Volt? {
+        val p = cfg.mark("lastVolt")?.split('|') ?: return null
+        if (p.size < 4 || p[0] != channel) return null
+        val v = p[1].toDoubleOrNull() ?: return null
+        val ms = p[2].toLongOrNull() ?: return null
+        return Parser.Volt(v, java.time.Instant.ofEpochMilli(ms).atZone(KYIV), p[3] == "1")
+    }
+
+    private fun storeVolt(cfg: Prefs, channel: String, v: Parser.Volt) =
+        cfg.setMark("lastVolt", "$channel|${v.v}|${v.at.toInstant().toEpochMilli()}|${if (v.unconfirmed) 1 else 0}")
+
     /**
-     * Канал публікує напругу, але на першій сторінці лише «Звіт за добу» — один раз гортаємо назад
-     * (до 6 сторінок), щоб знайти останнє значення. Бот пише напругу лише при зміні.
+     * Бот пише напругу лише при зміні, тож на першій сторінці її може не бути. Один раз на канал гортаємо назад:
+     * до 20 сторінок (≈400 постів), але не глибше 30 днів.
      */
-    private fun findOlderVolt(cfg: Prefs, first: List<Parser.TgMsg>): Parser.Volt? {
+    private fun findOlderVolt(cfg: Prefs, first: List<Parser.TgMsg>): Parser.Volt? =
+        scanBack(cfg, first) { Parser.lastVoltage(it) }
+
+    /** Гортає канал назад сторінками по ~20 постів, поки find не знайде (до 20 сторінок, не глибше 30 днів). */
+    private fun <T> scanBack(cfg: Prefs, first: List<Parser.TgMsg>, find: (List<Parser.TgMsg>) -> T?): T? {
+        val limit = ZonedDateTime.now(KYIV).minusDays(SCAN_DAYS)
         var oldest = first
-        repeat(6) {
+        repeat(SCAN_PAGES) {
             val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return null
             val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/${cfg.channel}?before=$minId")) }.getOrNull()
             if (page.isNullOrEmpty()) return null
-            Parser.lastVoltage(page)?.let { return it }
+            find(page)?.let { return it }
+            if (page.minOf { it.time }.isBefore(limit)) return null
             oldest = page
         }
         return null
     }
+
+    private const val SCAN_PAGES = 20
+    private const val SCAN_DAYS = 30L
+
+    /** Остання подія каналу поза 15-денною історією: «канал|1/0|мс». */
+    private fun storedEvent(cfg: Prefs, channel: String): Parser.PowerEvent? {
+        val p = cfg.mark("lastEvt")?.split('|') ?: return null
+        if (p.size < 3 || p[0] != channel) return null
+        val ms = p[2].toLongOrNull() ?: return null
+        return Parser.PowerEvent(p[1] == "1", java.time.Instant.ofEpochMilli(ms).atZone(KYIV), null)
+    }
+
+    private fun storeEvent(cfg: Prefs, channel: String, e: Parser.PowerEvent) =
+        cfg.setMark("lastEvt", "$channel|${if (e.on) 1 else 0}|${e.at.toInstant().toEpochMilli()}")
 
     fun evtNow(on: Boolean, at: ZonedDateTime) = PowerEvt(at.toInstant().toEpochMilli(), on)
 }

@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 11
+const VERSION = 12
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -492,7 +492,7 @@ async function refresh() {
       // один раз гортаємо канал назад, щоб одразу була статистика за тиждень
       if (!prev.backfilled && msgs.length) {
         let oldest = msgs
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < (config.runsInWidget ? 6 : 20); i++) {
           const ids = oldest.map(m => m.id).filter(x => x > 0)
           if (!ids.length || oldest[0].time < addDays(now, -8)) break
           try {
@@ -536,6 +536,28 @@ async function refresh() {
     const e = events.reduce((a, b) => (b[0] > a[0] ? b : a))
     ev = { on: !!e[1], at: new Date(e[0]), next: null }
   }
+  // історія тримає 15 днів — остання подія каналу зберігається ще й окремо
+  const le = prev.lastEvt && prev.lastEvt.ch === cfg.channel ? { on: prev.lastEvt.on, at: new Date(prev.lastEvt.at), next: null } : null
+  if (msgs && le && (!ev || (!lastPowerEvent(msgs) && le.at > ev.at))) ev = le
+  // у каналах-групах багато інших постів: один раз гортаємо назад до 20 сторінок / 30 днів (лише із застосунку — віджету мало часу)
+  if (msgs && !ev && msgs.length && prev.evScan !== cfg.channel && !config.runsInWidget) {
+    prev.evScan = cfg.channel
+    const limit = addDays(now, -30)
+    let oldest = msgs
+    for (let i = 0; i < 20 && !ev; i++) {
+      const ids = oldest.map(m => m.id).filter(x => x > 0)
+      if (!ids.length) break
+      try {
+        const page = parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${Math.min(...ids)}`))
+        if (!page.length) break
+        ev = lastPowerEvent(page)
+        if (!ev && page[0].time < limit) break
+        oldest = page
+      } catch (e) { break }
+    }
+    if (ev) events = mergeEvents(events, [[ev.at.getTime(), ev.on ? 1 : 0]], now.getTime())
+  }
+  const lastEvt = ev ? { ch: cfg.channel, on: ev.on, at: ev.at.toISOString() } : prev.lastEvt || null
   // графік з каналу — лише запасний, коли Yasno/ДТЕК нічого не дали на цей день
   const tgS = msgs ? tgSchedules(msgs) : {}
   const today = ymd(now)
@@ -590,17 +612,20 @@ async function refresh() {
   if (cfg.channel) {
     volt = msgs ? lastVoltage(msgs) : null
     voltDay = (msgs && voltReport(msgs)) || prev.voltDay || null
-    // на першій сторінці лише «Звіт за добу» — один раз гортаємо назад до 6 сторінок
-    if (!volt && !prev.volt && msgs && prev.voltScan !== cfg.channel && (voltDay || lastHeartbeat(msgs))) {
-      prev.voltScan = cfg.channel
+    // бот пише напругу лише при зміні — один раз гортаємо назад до 20 сторінок (≈400 постів, не старше 30 днів)
+    // у віджеті мало часу на виконання — гортаємо лише із застосунку
+    if (!volt && !prev.volt && msgs && prev.voltScan2 !== cfg.channel && !config.runsInWidget) {
+      prev.voltScan2 = cfg.channel
+      const limit = Date.now() - 30 * 86400000
       let oldest = msgs
-      for (let i = 0; i < 6 && !volt; i++) {
+      for (let i = 0; i < 20 && !volt; i++) {
         const ids = oldest.map(m => m.id).filter(x => x > 0)
         if (!ids.length) break
         try {
           const page = parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${Math.min(...ids)}`))
           if (!page.length) break
           volt = lastVoltage(page)
+          if (!volt && Math.min(...page.map(m => new Date(m.time).getTime())) < limit) break
           oldest = page
         } catch (e) { break }
       }
@@ -610,7 +635,9 @@ async function refresh() {
   const snap = {
     volt,
     voltDay,
-    voltScan: prev.voltScan || null,
+    voltScan2: prev.voltScan2 || null,
+    evScan: prev.evScan || null,
+    lastEvt,
     powerOn,
     since,
     tgNext,

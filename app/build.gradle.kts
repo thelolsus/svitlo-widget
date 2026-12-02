@@ -16,8 +16,8 @@ android {
         applicationId = "ua.svitlo.widget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "8.7"
+        versionCode = 17
+        versionName = "8.8"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("boolean", "PLAY", "false")
     }
