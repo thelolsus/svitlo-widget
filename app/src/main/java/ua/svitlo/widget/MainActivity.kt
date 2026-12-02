@@ -67,7 +67,9 @@ class MainActivity : Activity() {
             channel.setText(c.channel)
             c.snapshot = c.snapshot?.copy(powerOn = null, since = null, tgNext = null, notice = null, volt = null, voltDay = null)
             c.setMark("power", null) // новий канал — без сповіщення про його останню подію
+            val before = c.address to c.group // refresh() може сам підставити групу з постів — порівнюємо з тим, що було
             refresh()
+            if (c.channel.isNotBlank()) autoFromChannel(c, before.first, before.second)
         }
         findViewById<Button>(R.id.find_channel).setOnClickListener { open("https://svitlobot.in.ua/map") }
         findViewById<Button>(R.id.notif_access).setOnClickListener { openNotifAccess() }
@@ -482,6 +484,48 @@ class MainActivity : Activity() {
         cfg.snapshot = null
         updateUi()
         refresh()
+    }
+
+    /**
+     * Після збереження каналу: адреса й група з назви/опису каналу (Київ — точно через Yasno).
+     * Порожній профіль заповнюємо одразу; якщо там вже щось інше — питаємо.
+     */
+    private fun autoFromChannel(c: Prefs, addrBefore: String, groupBefore: String) {
+        val channel = c.channel
+        Thread {
+            val found = runCatching {
+                val html = Net.get("https://t.me/s/$channel")
+                ChannelAuto.detect(html, Parser.parseTelegram(html), c.regionDef, ChannelAuto.KyivApi.live)
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || found == null || c.channel != channel) return@runOnUiThread
+                val newAddr = found.address?.takeIf { it != addrBefore }
+                val newGroup = found.group?.takeIf { it != groupBefore }
+                if (newAddr == null && newGroup == null) return@runOnUiThread
+                val what = listOfNotNull(
+                    newAddr?.let { "адреса: $it" },
+                    newGroup?.let { "група: $it" + if (found.fromYasno) " (Yasno)" else "" },
+                ).joinToString("\n")
+                val doApply = {
+                    found.region?.let { if (it != c.regionDef || newAddr != null) c.setRegion(it) }
+                    newAddr?.let { c.address = it }
+                    newGroup?.let { c.group = it }
+                    toast("З каналу — $what")
+                    changed()
+                }
+                val conflict = (newAddr != null && addrBefore.isNotBlank()) || (newGroup != null && groupBefore.isNotBlank())
+                if (!conflict) doApply()
+                else AlertDialog.Builder(this)
+                    .setTitle("Знайшов у каналі")
+                    .setMessage("$what\n\nЗараз у «${c.name}»: ${listOf(addrBefore, groupBefore.takeIf { it.isNotBlank() }?.let { "група $it" }).filter { !it.isNullOrBlank() }.joinToString(", ")}")
+                    .setPositiveButton("Застосувати") { _, _ -> doApply() }
+                    .setNegativeButton("Залишити як є") { _, _ ->
+                        // refresh() міг сам підставити групу з постів — повертаємо, як було
+                        if (c.group != groupBefore && groupBefore.isNotBlank()) { c.group = groupBefore; changed() }
+                    }
+                    .show()
+            }
+        }.start()
     }
 
     // ---------- вибір регіону / адреси ----------

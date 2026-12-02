@@ -1,6 +1,7 @@
 package ua.svitlo.widget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -512,5 +513,54 @@ class ParserTest {
         assertEquals("1.1", Parser.normalizeGroup("1,1"))
         assertEquals("svitlobot_bukova4", Parser.normalizeChannel("https://t.me/svitlobot_bukova4"))
         assertEquals("svitlobot_bukova4", Parser.normalizeChannel("@svitlobot_bukova4"))
+    }
+
+    @Test
+    fun channelAutoHint() {
+        fun h(t: String, d: String = "") = ChannelAuto.hint(t, d)
+        h("СвітлоБот ⚡ Бикова 4").let { assertEquals("Бикова", it.street); assertEquals("4", it.house); assertNull(it.group) }
+        h("СвітлоБот ⚡ ЛУ / Соборна - Черга 4.1").let { assertNull(it.street); assertEquals("4.1", it.group) }
+        h("Світлобот Харківське шосе 19а").let { assertEquals("Харківське шосе", it.street); assertEquals("19а", it.house) }
+        h("СвітлоБот вул. Драгоманова, 2/1 | група 3.2").let { assertEquals("вул. Драгоманова", it.street); assertEquals("2/1", it.house); assertEquals("3.2", it.group) }
+        h("SvitloBot ЖК Сонячний", "Світлобот ЖК Сонячний, черга 2.2").let { assertNull(it.house); assertEquals("2.2", it.group) }
+        h("Світло на Лесі Українки 12 (5.1 група)").let { assertEquals("Лесі Українки", it.street); assertEquals("12", it.house); assertEquals("5.1", it.group) }
+        assertNull(h("СвітлоБот ⚡ Новобудова").house)
+    }
+
+    @Test
+    fun channelAutoDetect() {
+        var groupCalls = 0
+        val api = ChannelAuto.KyivApi(
+            streets = { q -> if ("бикова".startsWith(q.lowercase().take(4))) listOf(Yasno.Item(7, "бул. Бикова Леоніда")) else emptyList() },
+            houses = { s, q -> if (s == 7) listOf(Yasno.Item(40, "4"), Yasno.Item(41, "4А"), Yasno.Item(42, "40")).filter { it.name.startsWith(q) } else emptyList() },
+            group = { _, h -> groupCalls++; if (h == 40) "1.1" else "9.9" },
+        )
+        val html = res("tg.html")
+        val f = ChannelAuto.detect(html, Parser.parseTelegram(html), null, api)!!
+        assertEquals("бул. Бикова Леоніда, 4", f.address)
+        assertEquals("1.1", f.group)
+        assertEquals(RegionDef.KYIV, f.region)
+        assertTrue(f.fromYasno)
+        assertEquals(1, groupCalls)
+
+        // інша область профілю — Yasno Києва не питаємо, лише текст/пости
+        val noKyiv = ChannelAuto.detect(html, Parser.parseTelegram(html), RegionDef.LVIV, api)
+        assertNull(noKyiv?.address)
+        assertEquals(1, groupCalls)
+
+        // канал групи: черга з назви, без адреси
+        val g = res("tg_group.html")
+        val fg = ChannelAuto.detect(g, Parser.parseTelegram(g), null, api)!!
+        assertEquals("4.1", fg.group)
+        assertNull(fg.address)
+        assertFalse(fg.fromYasno)
+
+        // дві вулиці з таким будинком — не вгадуємо
+        val twin = ChannelAuto.KyivApi(
+            streets = { listOf(Yasno.Item(1, "вул. Бикова"), Yasno.Item(2, "пров. Бикова")) },
+            houses = { _, _ -> listOf(Yasno.Item(5, "4")) },
+            group = { _, _ -> "2.1" },
+        )
+        assertNull(ChannelAuto.lookupKyiv("Бикова", "4", twin))
     }
 }

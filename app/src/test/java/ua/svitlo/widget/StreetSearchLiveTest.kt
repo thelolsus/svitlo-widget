@@ -27,4 +27,19 @@ class StreetSearchLiveTest {
         }
         java.io.File("build/street-live.txt").writeText(sb.toString())
     }
+
+    /** Канал → адреса і група: справжній t.me і Yasno. */
+    @Test
+    fun liveChannelAuto() {
+        assumeTrue(System.getenv("LIVE") == "1")
+        val sb = StringBuilder()
+        for (ch in listOf("svitlobot_bukova4", "svitlobot_group2pk")) {
+            val html = Net.get("https://t.me/s/$ch")
+            val title = Parser.channelTitle(html) ?: ""
+            val h = ChannelAuto.hint(title, ChannelAuto.description(html))
+            val f = ChannelAuto.detect(html, Parser.parseTelegram(html), null, ChannelAuto.KyivApi.live)
+            sb.append("$ch | $title | hint=$h | found=$f\n")
+        }
+        java.io.File("build/channel-live.txt").writeText(sb.toString())
+    }
 }

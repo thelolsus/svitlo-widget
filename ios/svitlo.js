@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 10
+const VERSION = 11
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -1217,7 +1217,7 @@ const SS = (() => {
     const top = Math.floor(score(q, ranked[0].value) / 2)
     return top >= ws.length ? ranked.filter(it => Math.floor(score(q, it.value) / 2) >= ws.length) : ranked
   }
-  return { search, candidates }
+  return { search, candidates, score, words }
 })()
 
 // Будинки: Yasno віддає не більше 20 на запит і шукає за підрядком номера — збираємо повний список кількома запитами.
@@ -1256,6 +1256,90 @@ const HS = (() => {
   }
   return { all, search }
 })()
+
+// Автозаповнення з каналу: адміни пишуть адресу й чергу в назві/описі («СвітлоБот ⚡ Бикова 4», «Соборна - Черга 4.1»).
+// Для Києва адресу шукаємо в Yasno — тоді і назва вулиці, і група точні.
+const CA = (() => {
+  const GROUP_RES = [
+    /(?:черга|черги|група|групи)(?:\s+відключень)?\s*[№#:]?\s*(\d{1,2})[.,](\d)(?!\d)/iu,
+    /(?:^|[^\d])(\d{1,2})[.,](\d)\s*(?:черга|група)/iu,
+  ]
+  const groupIn = s => { for (const re of GROUP_RES) { const m = re.exec(s); if (m) return `${m[1]}.${m[2]}` } return null }
+  const BOT = /світло\s*бот|svitlo\s*bot|светло\s*бот|^\s*(?:світло|свет|світ)(?:\s+(?:на|в|у))?(?=\s)/giu
+  const HOUSE = /^(.*?\p{L}{3,}.*?)[\s,]+(?:буд\.?|будинок|№)?\s*(\d{1,4}(?:\s?[а-яіїєґa-z](?!\p{L}))?(?:\s?[/-]\s?\d{1,3}[а-яіїєґa-z]?)?)$/iu
+  const description = html => { const m = /<meta property="og:description" content="([^"]*)"/.exec(html); return m ? htmlToText(m[1]) : "" }
+  function hint(title, desc) {
+    const group = groupIn(title) || groupIn(desc)
+    let s = title
+    for (const re of GROUP_RES) s = s.replace(new RegExp(re.source, "giu"), " ")
+    s = s.replace(BOT, " ").replace(/[^\p{L}\p{N}\s.,'’ʼ/\-–—|]/gu, " ")
+    const parts = s.split(/\s[-–—]\s|\|/).filter(p => !/черг|груп/iu.test(p))
+    const t = parts.join(" ").replace(/\s+/g, " ").trim().replace(/^[,.\- ]+|[,.\- ]+$/g, "")
+    const m = HOUSE.exec(t)
+    const street = m ? m[1].trim().replace(/^[,. ]+|[,. ]+$/g, "") : null
+    const ok = street && SS.words(street).length > 0
+    return { group, street: ok ? street : null, house: ok ? m[2].replace(/ /g, "") : null, region: guessRegion(`${title}\n${desc}`) }
+  }
+  const hn = s => s.toLowerCase().replace(/ /g, "").replace(/a/g, "а").replace(/b/g, "б").replace(/-/g, "/")
+  async function lookupKyiv(street, house) {
+    const ws = SS.words(street).length
+    if (!ws) return null
+    const streets = (await SS.search(street, c => get(`${YA}/streets?regionId=25&dsoId=902&query=${encodeURIComponent(c)}`, true)))
+      .filter(s => Math.floor(SS.score(street, s.value) / 2) >= ws).slice(0, 6)
+    const hits = []
+    for (const s of streets) {
+      let hs = []
+      try { hs = await get(`${YA}/houses?regionId=25&streetId=${s.id}&dsoId=902&query=${encodeURIComponent(house)}`, true) } catch (e) {}
+      const h = hs.find(x => hn(x.value) === hn(house))
+      if (h) hits.push([s, h])
+    }
+    if (hits.length !== 1) return null
+    const [s, h] = hits[0]
+    const g = await get(`${YA}/group?regionId=25&streetId=${s.id}&houseId=${h.id}&dsoId=902`, true)
+    return { address: `${s.value}, ${h.value}`, group: `${g.group}.${g.subgroup}` }
+  }
+  async function detect(html, msgs, regionKey) {
+    const h = hint(channelTitle(html), description(html))
+    const reg = regionKey || h.region || guessRegion(msgs.map(m => m.text).join("\n"))
+    let group = h.group, address = null, yasno = false
+    if (h.street && h.house && (!reg || reg === "kyiv")) {
+      try { const r = await lookupKyiv(h.street, h.house); if (r) { address = r.address; group = r.group; yasno = true } } catch (e) {}
+    }
+    if (!group) group = tgGroup(msgs)
+    if (!group && !address) return null
+    return { group: group && group.replace(",", "."), address, region: yasno ? "kyiv" : reg, yasno }
+  }
+  return { hint, detect, groupIn }
+})()
+
+/** Після збереження каналу: адреса й група з каналу. Порожній профіль — одразу, інакше питаємо. */
+async function autoFromChannel(before) {
+  let found = null
+  try {
+    const html = await get(`https://t.me/s/${cfg.channel}`)
+    found = await CA.detect(html, parseTelegram(html), cfg.regionKey)
+  } catch (e) { return }
+  if (!found) return
+  const newAddr = found.address && found.address !== before.address ? found.address : null
+  const newGroup = found.group && found.group !== before.group ? found.group : null
+  if (!newAddr && !newGroup) return
+  const what = [newAddr && `адреса: ${newAddr}`, newGroup && `група: ${newGroup}${found.yasno ? " (Yasno)" : ""}`].filter(Boolean).join("\n")
+  const conflict = (newAddr && before.address) || (newGroup && before.group)
+  if (conflict) {
+    const now = [before.address, before.group && `група ${before.group}`].filter(Boolean).join(", ")
+    const i = await choose("Знайшов у каналі", ["Застосувати", "Залишити як є"], `${what}\n\nЗараз у «${cfg.name}»: ${now}`)
+    if (i !== 0) return
+  }
+  const reg = regionByKey(found.region)
+  if (reg && (reg.key !== cfg.regionKey || newAddr)) {
+    cfg.regionKey = reg.key
+    if (reg.yasno) { cfg.region = reg.yasno; cfg.dso = reg.dso }
+  }
+  if (newAddr) cfg.address = newAddr
+  if (newGroup) cfg.group = newGroup
+  saveCfg()
+  if (!conflict) await info(`З каналу —\n${what}`)
+}
 
 async function pickAddress() {
   const i = await choose(`Де «${cfg.name}»?`, REGIONS.map(r => r.yasno ? `${r.title} · пошук за адресою` : r.title))
@@ -1342,6 +1426,7 @@ async function setChannel() {
   delete p.backfilled; p.events = []; p.powerOn = null; p.since = null
   if (p.marks) delete p.marks.power // новий канал — без сповіщення про його останню подію
   writeJson(cachePath(cfg.id), p)
+  if (cfg.channel) await autoFromChannel({ address: cfg.address, group: cfg.group })
 }
 
 async function profilesMenu() {
