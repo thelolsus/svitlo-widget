@@ -1,0 +1,220 @@
+package ua.svitlo.widget
+
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
+enum class Kind { ON, OFF, UNKNOWN }
+
+/** Що показати на віджеті. live = статус із СвітлоБота, інакше — оцінка за графіком. */
+data class UiState(
+    val kind: Kind,
+    val live: Boolean,
+    val title: String,
+    val sub: String,
+    val next: String,
+    val emergency: Boolean,
+    val scheduleChip: String,
+)
+
+/** Текстові підписи для віджета. Без Android API — тестується на JVM. */
+object Texts {
+    private val hm = DateTimeFormatter.ofPattern("HH:mm")
+    private val dmhm = DateTimeFormatter.ofPattern("dd.MM HH:mm")
+
+    fun hhmm(min: Int): String {
+        val m = if (min > 0 && min % 1440 == 0) 1440 else min % 1440
+        return "%02d:%02d".format(m / 60, m % 60)
+    }
+
+    fun duration(d: Duration): String = duration(d.toMinutes())
+
+    fun duration(minutes: Long): String {
+        val total = minutes.coerceAtLeast(0)
+        val days = total / 1440
+        val h = (total % 1440) / 60
+        val m = total % 60
+        return when {
+            days > 0 -> "$days д $h год"
+            h > 0 && m > 0 -> "$h год $m хв"
+            h > 0 -> "$h год"
+            else -> "$m хв"
+        }
+    }
+
+    fun time(t: ZonedDateTime, now: ZonedDateTime): String =
+        t.format(if (t.toLocalDate() == now.toLocalDate()) hm else dmhm)
+
+    fun since(snap: Snapshot, now: ZonedDateTime): String {
+        val s = snap.since ?: return ""
+        return "з ${time(s, now)} · ${duration(Duration.between(s, now))}"
+    }
+
+    /** Відрізки відключень сьогодні+завтра в абсолютних хвилинах від півночі сьогодні, злиті. */
+    fun absRanges(snap: Snapshot, now: ZonedDateTime): List<Range> {
+        val today = now.toLocalDate()
+        val list = mutableListOf<Range>()
+        snap.today?.takeIf { it.date == today }?.ranges?.forEach { list += it }
+        snap.tomorrow?.takeIf { it.date == today.plusDays(1) }?.ranges?.forEach {
+            list += Range(it.start + 1440, it.end + 1440, it.possible)
+        }
+        list.sortBy { it.start }
+        val merged = mutableListOf<Range>()
+        for (r in list) {
+            val last = merged.lastOrNull()
+            if (last != null && r.start <= last.end) {
+                merged[merged.size - 1] = Range(last.start, maxOf(last.end, r.end), last.possible && r.possible)
+            } else {
+                merged += r
+            }
+        }
+        return merged
+    }
+
+    private fun span(r: Range): String {
+        val day = if (r.start >= 1440) "завтра " else ""
+        return "$day${hhmm(r.start)}–${hhmm(r.end)}"
+    }
+
+    private val untilRe = Regex("""до\s*(\d{1,2}:\d{2})""")
+
+    /**
+     * Напруга для віджета: «⚡ 226 V», «⚠ 205 V низька», «⚠ 256 V висока».
+     * null — канал напругу не публікує або канал не підтверджує, що світло зараз є.
+     */
+    fun voltLabel(snap: Snapshot?, short: Boolean = false): String? {
+        val v = snap?.volt ?: return null
+        if (snap.powerOn != true) return null
+        val n = "%.0f V".format(java.util.Locale.US, v.v) + if (v.unconfirmed) "?" else ""
+        return when (v.state) {
+            "low" -> if (short) "⚠ $n" else "⚠ $n низька"
+            "high" -> if (short) "⚠ $n" else "⚠ $n висока"
+            else -> "⚡ $n"
+        }
+    }
+
+    /** Текст картки «Екстрені: звідки це» в застосунку — щоб можна було перевірити джерело. */
+    fun emergencyCheck(snap: Snapshot?, now: ZonedDateTime, oblName: String?): String? {
+        if (snap?.fetchedAt == null) return null
+        val at = "перевірено ${time(snap.fetchedAt, now)}"
+        val src = snap.checked.joinToString(", ").ifEmpty { null }
+        val sb = StringBuilder()
+        if (isEmergency(snap)) {
+            sb.append("⚠ Екстрені — звідки це:\n")
+            val why = snap.why.ifEmpty {
+                listOfNotNull(
+                    snap.notice?.let { "Канал СвітлоБота: $it" },
+                    "Статус графіка: екстрені відключення".takeIf { snap.today?.status == "EmergencyShutdowns" },
+                )
+            }
+            why.forEach { sb.append("• ").append(it).append('\n') }
+        } else {
+            sb.append("✓ Екстрених немає\n")
+            snap.attention?.let { sb.append("📢 ${oblName ?: "Обленерго"}: ").append(it.take(200)).append('\n') }
+        }
+        sb.append(at).append(src?.let { " ($it)" } ?: "").append(" · натисни, щоб перевірити зараз")
+        return sb.toString()
+    }
+
+    fun isEmergency(snap: Snapshot?): Boolean =
+        snap != null && (snap.today?.status == "EmergencyShutdowns" || snap.notice != null)
+
+    fun state(snap: Snapshot?, now: ZonedDateTime, hasChannel: Boolean): UiState {
+        if (snap == null) return UiState(Kind.UNKNOWN, false, "Завантаження…", "", "", false, "")
+        val nowMin = now.hour * 60 + now.minute
+        val ranges = absRanges(snap, now)
+        val cur = ranges.firstOrNull { nowMin >= it.start && nowMin < it.end }
+        val up = ranges.firstOrNull { it.start > nowMin }
+        val emergency = isEmergency(snap)
+        val hasSched = ranges.isNotEmpty() || snap.today?.status == "ScheduleApplies"
+        val live = hasChannel && snap.powerOn != null
+
+        val kind = when {
+            live -> if (snap.powerOn == true) Kind.ON else Kind.OFF
+            hasSched -> if (cur != null) Kind.OFF else Kind.ON
+            else -> Kind.UNKNOWN
+        }
+        val title = when (kind) {
+            Kind.ON -> "Світло є"
+            Kind.OFF -> "Світла немає"
+            Kind.UNKNOWN -> if (emergency) "Можливі відключення" else "Невідомо"
+        }
+        val sub = when {
+            live -> since(snap, now)
+            cur != null -> "за графіком · ще ${duration((cur.end - nowMin).toLong())}"
+            up != null -> "за графіком · ще ${duration((up.start - nowMin).toLong())}"
+            hasSched -> "за графіком · без відключень"
+            else -> "немає даних про світло"
+        }
+        val repairUntil = snap.notice?.let { untilRe.find(it)?.groupValues?.get(1) }
+        val next = when {
+            live && kind == Kind.OFF && repairUntil != null -> "Аварійні роботи · орієнтовно до $repairUntil"
+            live && kind == Kind.ON && cur != null -> "За графіком відключено до ${hhmm(cur.end)}"
+            live && kind == Kind.ON && up != null -> "Відключення: ${span(up)}"
+            live && kind == Kind.OFF && cur != null -> "За графіком увімкнуть о ${hhmm(cur.end)}"
+            live && kind == Kind.OFF && up != null -> "Позапланово. Далі: ${span(up)}"
+            !live && cur != null -> "Увімкнуть о ${hhmm(cur.end)}"
+            !live && up != null -> "Відключення: ${span(up)}"
+            !snap.tgNext.isNullOrBlank() && live -> snap.tgNext
+            hasSched -> "Сьогодні без відключень"
+            emergency -> "Графік зараз не діє"
+            else -> "Графіка немає"
+        }
+        val chip = when {
+            snap.notice?.contains("ремонтні роботи", true) == true -> "⚠ Аварійні роботи"
+            emergency -> "⚠ Екстрені відключення"
+            snap.today?.status == "WaitingForSchedule" -> "⏳ Очікуємо графік"
+            hasSched -> "✓ Діє графік"
+            else -> "Немає графіка"
+        }
+        return UiState(kind, live, title, sub, next, emergency, chip)
+    }
+
+    /** Таймер для кола/маленького віджета: (хвилини, підпис) або null, коли рахувати нема до чого. */
+    fun countdown(snap: Snapshot?, now: ZonedDateTime, kind: Kind): Pair<Int, String>? {
+        if (snap == null) return null
+        val nowMin = now.hour * 60 + now.minute
+        val ranges = absRanges(snap, now).filter { !it.possible }
+        val cur = ranges.firstOrNull { nowMin >= it.start && nowMin < it.end }
+        return when (kind) {
+            Kind.OFF -> cur?.let { (it.end - nowMin) to "до світла" }
+            Kind.ON -> if (cur != null) null else ranges.firstOrNull { it.start > nowMin }?.let { (it.start - nowMin) to "до відкл." }
+            Kind.UNKNOWN -> null
+        }
+    }
+
+    /** Коротка форма рядка «далі» для маленького віджета. */
+    fun compact(next: String): String = next
+        .replace("За графіком відключено до", "графік: відкл. до")
+        .replace("За графіком увімкнуть о", "увімкнуть о")
+        .replace("Позапланово. Далі:", "далі:")
+        .replace("Відключення:", "відкл.")
+        .replace("Наступне планове:", "далі:")
+        .replace("Сьогодні без відключень", "без відключень")
+
+    fun weekTitle(stats: List<DayStat>): String {
+        if (stats.any { it.live }) {
+            val p = Stats.percentOn(stats) ?: return "Статистика збирається…"
+            val on = stats.sumOf { it.onMin }
+            return "Світло за тиждень: $p% часу · ${on / 60} год"
+        }
+        val planned = stats.mapNotNull { it.plannedOffMin }
+        if (planned.isEmpty()) return "Статистика збирається…"
+        return "За графіком без світла: ${planned.sum() / 60} год за ${planned.size} дн."
+    }
+
+    /** Скільки хвилин до наступної зміни за графіком (початок чи кінець відключення). */
+    fun minutesToNextBoundary(snap: Snapshot?, now: ZonedDateTime): Int? {
+        if (snap == null) return null
+        val nowMin = now.hour * 60 + now.minute
+        return absRanges(snap, now).flatMap { listOf(it.start, it.end) }
+            .filter { it > nowMin }.minOrNull()?.minus(nowMin)
+    }
+
+    fun statusLabel(status: String?): String? = when (status) {
+        "EmergencyShutdowns" -> "екстрені відключення"
+        "WaitingForSchedule" -> "очікуємо графік"
+        null, "ScheduleApplies" -> null
+        else -> status
+    }
+}

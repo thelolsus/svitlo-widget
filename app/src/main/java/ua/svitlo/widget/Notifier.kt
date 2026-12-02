@@ -1,0 +1,159 @@
+package ua.svitlo.widget
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import java.time.Duration
+import java.time.Instant
+import java.time.ZonedDateTime
+
+/** Сповіщення: світло зникло/з'явилося, нагадування перед відключенням, графік, екстрені. */
+object Notifier {
+    private const val CH_POWER = "power"
+    private const val CH_REMIND = "remind"
+    private const val CH_SCHED = "schedule"
+    private const val CH_EMERG = "emergency"
+
+    fun ensureChannels(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannels(
+            listOf(
+                NotificationChannel(CH_POWER, "Світло зникло / з'явилося", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CH_REMIND, "Нагадування перед відключенням", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CH_SCHED, "Новий графік", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CH_EMERG, "Екстрені відключення", NotificationManager.IMPORTANCE_HIGH),
+            ),
+        )
+    }
+
+    fun schedSig(ranges: List<Range>) = ranges.joinToString(",") { "${it.start}-${it.end}${if (it.possible) "?" else ""}" }
+
+    private fun spans(ranges: List<Range>) =
+        ranges.joinToString(", ") { "${Texts.hhmm(it.start)}–${Texts.hhmm(it.end)}" + if (it.possible) " (можливо)" else "" }
+
+    /** Викликається після кожного оновлення адреси. Перший раз лише запам'ятовує стан, нічого не надсилає. */
+    fun onUpdate(ctx: Context, cfg: Prefs, snap: Snapshot, now: ZonedDateTime) {
+        val s = Settings(ctx)
+        val first = cfg.mark("init") == null
+
+        // Світло зникло / з'явилося (лише з каналом — там реальний стан)
+        if (cfg.channel.isNotBlank() && snap.powerOn != null && snap.since != null) {
+            val key = "${snap.powerOn}|${snap.since.toEpochSecond()}"
+            val old = cfg.mark("power")
+            if (old != key) {
+                cfg.setMark("power", key)
+                if (!first && old != null && s.notifyPower && Duration.between(snap.since, now).toMinutes() < 180) {
+                    val oldAt = old.substringAfter('|').toLongOrNull()?.let { Instant.ofEpochSecond(it).atZone(KYIV) }
+                    val was = oldAt?.takeIf { it.isBefore(snap.since) }?.let { Texts.duration(Duration.between(it, snap.since)) }
+                    val title = if (snap.powerOn) "🟢 Світло з'явилося о ${Texts.time(snap.since, now)}"
+                    else "🔴 Світло зникло о ${Texts.time(snap.since, now)}"
+                    val body = listOfNotNull(
+                        cfg.name,
+                        was?.let { if (snap.powerOn) "не було $it" else "було $it" },
+                        Texts.state(snap, now, true).next.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    post(ctx, CH_POWER, 100 + cfg.pid, title, body, cfg.pid)
+                }
+            }
+        }
+
+        // Екстрені відключення
+        // ключ «1|текст каналу»: новий пост (напр. «Аварійні ремонтні роботи») під час екстрених — теж сповіщення
+        val em = Texts.isEmergency(snap)
+        val emKey = if (em) "1|${snap.notice.orEmpty()}" else "0"
+        val oldKey = cfg.mark("emerg")
+        val oldEm = oldKey?.startsWith("1") == true
+        if (emKey != oldKey) {
+            cfg.setMark("emerg", emKey)
+            val newPost = em && oldEm && !snap.notice.isNullOrBlank()
+            if (em && (!oldEm || newPost) && !first && s.notifyEmergency) {
+                val repair = snap.notice?.contains("ремонтні роботи", true) == true
+                post(
+                    ctx, CH_EMERG, 200 + cfg.pid, if (repair) "⚠ Аварійні ремонтні роботи" else "⚠ Екстрені відключення",
+                    "${cfg.name} · " + (snap.notice ?: snap.attention ?: "графік зараз не діє"), cfg.pid,
+                )
+            }
+        }
+
+        // Графік на завтра опубліковано / графік змінено
+        for ((day, label) in listOf(snap.today to "сьогодні", snap.tomorrow to "завтра")) {
+            if (day == null || day.ranges.isEmpty()) continue
+            // джерело в ключі: якщо Yasno тимчасово не відповів і графік узято з ДТЕК/каналу,
+            // години можуть трохи відрізнятися — це не «зміна графіка», сповіщати не треба
+            val sig = "${day.source}|${schedSig(day.ranges)}"
+            val k = "sched_${day.date}"
+            val old = cfg.mark(k)
+            if (old == sig) continue
+            cfg.setMark(k, sig)
+            if (first || !s.notifySchedule) continue
+            val sameSource = old != null && old.substringBefore('|') == day.source && old.contains('|')
+            val title = when {
+                old == null && label == "завтра" -> "🗓 Графік на завтра"
+                sameSource -> "🗓 Графік на $label змінено"
+                else -> continue
+            }
+            post(ctx, CH_SCHED, 300 + cfg.pid, title, "${cfg.name} · гр. ${cfg.group}: ${spans(day.ranges)}", cfg.pid)
+        }
+
+        if (first) cfg.setMark("init", "1")
+    }
+
+    /** Наступне чітке відключення за графіком (хвилини від півночі сьогодні, може бути > 1440). */
+    fun nextOutage(snap: Snapshot?, now: ZonedDateTime): Range? {
+        if (snap == null) return null
+        val nowMin = now.hour * 60 + now.minute
+        return Texts.absRanges(snap, now).firstOrNull { !it.possible && it.start > nowMin }
+    }
+
+    /** Нагадування «через N хв відключення». Викликається будильником. */
+    fun remind(ctx: Context, pid: Int) {
+        val s = Settings(ctx)
+        if (!s.notifyRemind) return
+        val cfg = Prefs(ctx, pid)
+        val snap = cfg.snapshot ?: return
+        val now = ZonedDateTime.now(KYIV)
+        val nowMin = now.hour * 60 + now.minute
+        val r = nextOutage(snap, now) ?: return
+        val mins = r.start - nowMin
+        if (mins > s.remindMinutes + 10) return
+        if (cfg.channel.isNotBlank() && snap.powerOn == false) return // світла й так немає
+        val key = "${now.toLocalDate()}|${r.start}"
+        if (cfg.mark("remind") == key) return
+        cfg.setMark("remind", key)
+        post(
+            ctx, CH_REMIND, 400 + pid, "⚡ Через ${Texts.duration(mins.toLong())} відключення",
+            "${cfg.name} · ${Texts.hhmm(r.start)}–${Texts.hhmm(r.end)} · заряди телефон і павербанк", pid,
+        )
+    }
+
+    private fun post(ctx: Context, ch: String, id: Int, title: String, body: String, pid: Int) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        ensureChannels(ctx)
+        val pi = PendingIntent.getActivity(
+            ctx, 500 + pid,
+            Intent(ctx, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_PROFILE, pid)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(ctx, ch)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        runCatching { NotificationManagerCompat.from(ctx).notify(id, n) }
+    }
+}

@@ -1,0 +1,413 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="⚡ Світло"
+                    android:textColor="@color/text"
+                    android:textSize="28sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Віджет відключень для твого будинку"
+                    android:textColor="@color/muted"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/profile_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:background="@drawable/btn_secondary"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxWidth="160dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/text"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/update_card"
+            style="@style/Card"
+            android:background="@drawable/update_bg"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/update_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/update_notes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/update_btn"
+                style="@style/BtnPrimary"
+                android:layout_marginTop="10dp"
+                android:text="Оновити" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/preview"
+            android:layout_width="match_parent"
+            android:layout_height="170dp"
+            android:layout_marginTop="16dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/prev_s"
+                style="@style/Seg"
+                android:text="Малий" />
+
+            <TextView
+                android:id="@+id/prev_m"
+                style="@style/Seg"
+                android:text="Середній" />
+
+            <TextView
+                android:id="@+id/prev_l"
+                style="@style/Seg"
+                android:text="Великий" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/attention"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/notice"
+            android:padding="12dp"
+            android:textColor="#FDE68A"
+            android:textIsSelectable="true"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <!-- Адреса -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                android:id="@+id/address_label"
+                style="@style/CardLabel"
+                android:text="МІЙ БУДИНОК" />
+
+            <TextView
+                android:id="@+id/address"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/group_info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/pick_address"
+                style="@style/BtnPrimary"
+                android:layout_marginTop="12dp"
+                android:text="Вибрати область і адресу" />
+
+            <Button
+                android:id="@+id/manual_group"
+                style="@style/BtnSecondary"
+                android:text="Ввести групу вручну" />
+        </LinearLayout>
+
+        <!-- СвітлоБот -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="ЖИВИЙ СТАТУС · СВІТЛОБОТ (НЕОБОВ'ЯЗКОВО)" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Знайди свій будинок на карті СвітлоБота, відкрий його Telegram-канал і встав посилання — віджет показуватиме, чи є світло насправді, а група й область визначаться самі. Працює в будь-якому місті. Без каналу світло рахується за графіком."
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/channel"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/field"
+                android:hint="t.me/svitlobot_…"
+                android:inputType="textUri"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/hint"
+                android:textSize="15sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/find_channel"
+                    style="@style/BtnSecondary"
+                    android:layout_width="0dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:text="Знайти на карті" />
+
+                <Button
+                    android:id="@+id/save_channel"
+                    style="@style/BtnPrimary"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="Зберегти" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Статистика -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="СТАТИСТИКА ЗА ТИЖДЕНЬ" />
+
+            <TextView
+                android:id="@+id/stats_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="15sp" />
+
+            <ImageView
+                android:id="@+id/stats_img"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:adjustViewBounds="true"
+                android:contentDescription="Статистика"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/stats_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Сповіщення -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="СПОВІЩЕННЯ" />
+
+            <Switch
+                android:id="@+id/sw_power"
+                style="@style/Sw"
+                android:text="Світло зникло / з'явилося (потрібен канал)" />
+
+            <Switch
+                android:id="@+id/sw_remind"
+                style="@style/Sw"
+                android:text="Нагадати перед відключенням" />
+
+            <Button
+                android:id="@+id/remind_time"
+                style="@style/BtnSecondary" />
+
+            <Switch
+                android:id="@+id/sw_sched"
+                style="@style/Sw"
+                android:text="Графік на завтра і зміни графіка" />
+
+            <Switch
+                android:id="@+id/sw_emerg"
+                style="@style/Sw"
+                android:text="Екстрені відключення" />
+
+            <Button
+                android:id="@+id/exact_alarm"
+                style="@style/BtnSecondary"
+                android:text="⏰  Дозволити точний час нагадувань"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Вигляд -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="ВИГЛЯД ВІДЖЕТА" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/theme_btn"
+                    style="@style/BtnSecondary"
+                    android:layout_width="0dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1" />
+
+                <Button
+                    android:id="@+id/opacity_btn"
+                    style="@style/BtnSecondary"
+                    android:layout_width="0dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            <Switch
+                android:id="@+id/sw_colorbg"
+                style="@style/Sw"
+                android:text="Фон кольором стану (зелений / червоний)" />
+
+            <Switch
+                android:id="@+id/sw_timer"
+                style="@style/Sw"
+                android:text="Таймер до зміни в центрі кола" />
+        </LinearLayout>
+
+        <!-- Швидкість -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="МИТТЄВІ ОНОВЛЕННЯ" />
+
+            <TextView
+                android:id="@+id/live_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/live_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/notif_access"
+                style="@style/BtnPrimary"
+                android:layout_marginTop="12dp"
+                android:text="Увімкнути миттєві оновлення" />
+
+            <Button
+                android:id="@+id/interval"
+                style="@style/BtnSecondary" />
+        </LinearLayout>
+
+        <!-- Дії -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="ЩЕ" />
+
+            <Button
+                android:id="@+id/pin"
+                style="@style/BtnSecondary"
+                android:layout_marginTop="8dp"
+                android:text="＋  Додати віджет на екран" />
+
+            <Button
+                android:id="@+id/share"
+                style="@style/BtnSecondary"
+                android:text="↗  Поділитися з другом (Android / iPhone)" />
+
+            <Button
+                android:id="@+id/faq"
+                style="@style/BtnSecondary"
+                android:text="❓  Нюанси: Play Захист, дозволи, iPhone" />
+
+            <Button
+                android:id="@+id/battery"
+                style="@style/BtnSecondary"
+                android:text="🔋  Дозволити роботу у фоні" />
+
+            <Button
+                android:id="@+id/check_update"
+                style="@style/BtnSecondary"
+                android:text="⟳  Перевірити оновлення" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Тап по віджету — оновити зараз, ⚙ — налаштування. Віджетів можна додати кілька, і для кожного вибрати свою адресу. На vivo/Xiaomi дозволь автозапуск і роботу у фоні, інакше система може зупиняти оновлення."
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/info"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/hint"
+            android:textIsSelectable="true"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>

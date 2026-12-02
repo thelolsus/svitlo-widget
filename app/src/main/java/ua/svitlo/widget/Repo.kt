@@ -1,0 +1,507 @@
+package ua.svitlo.widget
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.time.Duration
+import java.time.LocalDate
+import java.time.ZonedDateTime
+
+/** Загальні налаштування застосунку (не залежать від адреси). */
+class Settings(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val legacy = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
+
+    /** Як часто перевіряти, хвилин. */
+    var interval: Int
+        get() = sp.getInt("interval", legacy.getInt("interval", 5))
+        set(v) = sp.edit().putInt("interval", v).apply()
+
+    /** Список адрес (id профілів). Профіль 0 — «Дім», існує завжди. */
+    var profiles: List<Int>
+        get() = (sp.getString("profiles", "0") ?: "0").split(',').mapNotNull { it.trim().toIntOrNull() }.ifEmpty { listOf(0) }
+        set(v) = sp.edit().putString("profiles", v.distinct().joinToString(",")).apply()
+
+    /** Адреса, яку зараз редагуємо в застосунку. */
+    var current: Int
+        get() = sp.getInt("current", 0).takeIf { it in profiles } ?: 0
+        set(v) = sp.edit().putInt("current", v).apply()
+
+    fun newProfile(): Int {
+        val id = (profiles.maxOrNull() ?: 0) + 1
+        profiles = profiles + id
+        return id
+    }
+
+    fun deleteProfile(ctx: Context, id: Int) {
+        if (id == 0) return
+        profiles = profiles - id
+        if (current == id) current = 0
+        ctx.getSharedPreferences("cfg_$id", Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    fun widgetProfile(widgetId: Int): Int = sp.getInt("w_$widgetId", 0).takeIf { it in profiles } ?: 0
+    fun setWidgetProfile(widgetId: Int, pid: Int) = sp.edit().putInt("w_$widgetId", pid).apply()
+
+    // --- сповіщення
+    var notifyPower: Boolean
+        get() = sp.getBoolean("nPower", true)
+        set(v) = sp.edit().putBoolean("nPower", v).apply()
+    var notifyRemind: Boolean
+        get() = sp.getBoolean("nRemind", true)
+        set(v) = sp.edit().putBoolean("nRemind", v).apply()
+    var remindMinutes: Int
+        get() = sp.getInt("remindMin", 30)
+        set(v) = sp.edit().putInt("remindMin", v).apply()
+    var notifySchedule: Boolean
+        get() = sp.getBoolean("nSched", true)
+        set(v) = sp.edit().putBoolean("nSched", v).apply()
+    var notifyEmergency: Boolean
+        get() = sp.getBoolean("nEmerg", true)
+        set(v) = sp.edit().putBoolean("nEmerg", v).apply()
+
+    // --- вигляд віджета
+    var lightTheme: Boolean
+        get() = sp.getBoolean("light", false)
+        set(v) = sp.edit().putBoolean("light", v).apply()
+    /** Непрозорість фону, %. */
+    var opacity: Int
+        get() = sp.getInt("opacity", 95)
+        set(v) = sp.edit().putInt("opacity", v).apply()
+    /** Фон підсвічується кольором стану (зелений/червоний). */
+    var colorBg: Boolean
+        get() = sp.getBoolean("colorBg", true)
+        set(v) = sp.edit().putBoolean("colorBg", v).apply()
+    /** У центрі кола — таймер до наступної зміни замість значка. */
+    var centerTimer: Boolean
+        get() = sp.getBoolean("centerTimer", false)
+        set(v) = sp.edit().putBoolean("centerTimer", v).apply()
+}
+
+/** Налаштування й дані однієї адреси. Профіль 0 зберігається у старому файлі «cfg» — так оновлення нічого не губить. */
+class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
+    private val sp = ctx.getSharedPreferences(if (pid == 0) "cfg" else "cfg_$pid", Context.MODE_PRIVATE)
+
+    init {
+        if (pid == 0) migrate()
+    }
+
+    var name: String
+        get() = sp.getString("name", null) ?: if (pid == 0) "Дім" else "Адреса $pid"
+        set(v) = sp.edit().putString("name", v.trim().take(24)).apply()
+
+    /** Порожньо = немає каналу, світло показується за графіком. */
+    var channel: String
+        get() = sp.getString("channel", "")!!
+        set(v) = sp.edit().putString("channel", Parser.normalizeChannel(v)).putBoolean("backfilled", false).apply()
+    var group: String
+        get() = sp.getString("group", "")!!
+        set(v) = sp.edit().putString("group", Parser.normalizeGroup(v)).apply()
+    /** Yasno: регіон 25 = Київ (DSO 902), регіон 3 = Дніпро (DSO 301/303). */
+    var region: String
+        get() = sp.getString("region", "25")!!
+        set(v) = sp.edit().putString("region", v.trim()).apply()
+    var dso: String
+        get() = sp.getString("dso", "902")!!
+        set(v) = sp.edit().putString("dso", v.trim()).apply()
+    var address: String
+        get() = sp.getString("address", "")!!
+        set(v) = sp.edit().putString("address", v).apply()
+    /** Назва каналу як у Telegram — щоб упізнавати його сповіщення. */
+    var channelTitle: String
+        get() = sp.getString("channelTitle", "")!!
+        set(v) = sp.edit().putString("channelTitle", v).apply()
+
+    /** Ключ RegionDef; порожньо — ще не вибрано. */
+    var regionKey: String
+        get() = sp.getString("regionKey", "")!!
+        set(v) = sp.edit().putString("regionKey", v).apply()
+    val regionDef: RegionDef? get() = RegionDef.byKey(regionKey)
+
+    /** Вибір регіону; для Yasno-регіонів ставить типовий DSO (Дніпро: ДнЕМ). */
+    fun setRegion(def: RegionDef, dsoId: Int? = null) {
+        regionKey = def.key
+        def.yasnoRegion?.let { region = it.toString() }
+        when (def) {
+            RegionDef.KYIV -> dso = "902"
+            RegionDef.DNIPRO -> dso = (dsoId ?: 301).toString()
+            else -> {}
+        }
+    }
+
+    val configured get() = group.isNotBlank() || channel.isNotBlank()
+
+    var snapshot: Snapshot?
+        get() = Snapshot.fromJson(sp.getString("snapshot", null))
+        set(v) = sp.edit().putString("snapshot", v?.toJson()).apply()
+
+    var lastAttempt: Long
+        get() = sp.getLong("lastAttempt", 0)
+        set(v) = sp.edit().putLong("lastAttempt", v).apply()
+
+    /** Чи вже підтягнули історію каналу за тиждень (для статистики). */
+    var backfilled: Boolean
+        get() = sp.getBoolean("backfilled", false)
+        set(v) = sp.edit().putBoolean("backfilled", v).apply()
+
+    // --- історія подій «є/немає світла» (для статистики)
+    var events: List<PowerEvt>
+        get() = runCatching {
+            val a = JSONArray(sp.getString("events", "[]"))
+            (0 until a.length()).map { val e = a.getJSONArray(it); PowerEvt(e.getLong(0), e.getInt(1) == 1) }
+        }.getOrDefault(emptyList())
+        private set(v) = sp.edit().putString(
+            "events", JSONArray().apply { v.forEach { put(JSONArray().put(it.at).put(if (it.on) 1 else 0)) } }.toString(),
+        ).apply()
+
+    fun addEvents(list: List<PowerEvt>, nowMs: Long = System.currentTimeMillis()) {
+        if (list.isEmpty()) return
+        events = Stats.mergeEvents(events, list, nowMs)
+    }
+
+    // --- графіки по днях (для статистики без каналу)
+    var schedHistory: Map<LocalDate, List<Range>>
+        get() = runCatching {
+            val o = JSONObject(sp.getString("schedHist", "{}")!!)
+            o.keys().asSequence().associate { k ->
+                val a = o.getJSONArray(k)
+                LocalDate.parse(k) to (0 until a.length()).map { val r = a.getJSONArray(it); Range(r.getInt(0), r.getInt(1), r.optInt(2) == 1) }
+            }
+        }.getOrDefault(emptyMap())
+        private set(v) = sp.edit().putString(
+            "schedHist",
+            JSONObject().apply {
+                v.forEach { (d, rs) -> put(d.toString(), JSONArray().apply { rs.forEach { put(JSONArray().put(it.start).put(it.end).put(if (it.possible) 1 else 0)) } }) }
+            }.toString(),
+        ).apply()
+
+    fun rememberSchedule(day: DaySchedule?, today: LocalDate) {
+        if (day == null || (day.ranges.isEmpty() && day.status != "ScheduleApplies")) return
+        val h = schedHistory.toMutableMap()
+        h[day.date] = day.ranges
+        schedHistory = h.filterKeys { !it.isBefore(today.minusDays(14)) }
+    }
+
+    // --- що вже сповіщали (щоб не повторювати)
+    fun mark(key: String): String? = sp.getString("n_$key", null)
+    fun setMark(key: String, v: String?) = sp.edit().putString("n_$key", v).apply()
+
+    /** v1 мав зашиті дефолти. Якщо це оновлення з v1 — зберігаємо їх, свіжа установка (друг) починає з нуля. */
+    private fun migrate() {
+        if (!sp.getBoolean("v2", false)) sp.edit().putBoolean("v2", true).apply()
+        if (!sp.getBoolean("v3", false)) {
+            // v2 знав лише Yasno: регіон 3 = Дніпро, інакше Київ
+            if (!sp.contains("regionKey") && !sp.getString("group", "").isNullOrBlank()) {
+                sp.edit().putString("regionKey", if (sp.getString("region", "25") == "3") "dnipro" else "kyiv").apply()
+            }
+            sp.edit().putBoolean("v3", true).apply()
+        }
+    }
+
+    companion object {
+        fun all(ctx: Context) = Settings(ctx).profiles.map { Prefs(ctx, it) }
+    }
+}
+
+object Net {
+    /**
+     * GET з кешем за ETag: якщо файл не змінився, сервер віддає 304 і нічого не качаємо.
+     * Android сам просить gzip і розпаковує.
+     */
+    fun get(url: String, cacheDir: File? = null): String {
+        val key = cacheDir?.let { File(it, "http-" + Integer.toHexString(url.hashCode())) }
+        val tagFile = key?.let { File(it.path + ".etag") }
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 20_000
+        c.useCaches = false
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) SvitloWidget/${BuildConfig.VERSION_NAME}")
+        c.setRequestProperty("Accept-Language", "uk,en;q=0.5")
+        if (key != null && key.exists() && tagFile!!.exists()) c.setRequestProperty("If-None-Match", tagFile.readText())
+        try {
+            val code = c.responseCode
+            if (code == 304 && key != null && key.exists()) return key.readText()
+            if (code !in 200..299) throw IOException("HTTP $code")
+            val body = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val etag = c.getHeaderField("ETag")
+            if (key != null) {
+                if (etag != null) {
+                    runCatching { key.writeText(body); tagFile!!.writeText(etag) }
+                } else {
+                    key.delete(); tagFile?.delete()
+                }
+            }
+            return body
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+}
+
+/** Пошук адреси та групи через Yasno. */
+object Yasno {
+    private const val A = "https://app.yasno.ua/api/blackout-service/public/shutdowns/addresses/v2"
+
+    data class Item(val id: Int, val name: String)
+    data class Region(val id: Int, val name: String, val hasCities: Boolean, val dsos: List<Item>)
+
+    fun parseItems(json: String, nameKey: String = "value"): List<Item> {
+        val a = JSONArray(json)
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Item(it.getInt("id"), it.optString(nameKey).trim()) }
+    }
+
+    fun parseRegions(json: String): List<Region> {
+        val a = JSONArray(json)
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
+            val ds = o.optJSONArray("dsos") ?: JSONArray()
+            Region(
+                o.getInt("id"), o.optString("value"), o.optBoolean("hasCities"),
+                (0 until ds.length()).map { ds.getJSONObject(it) }.map { Item(it.getInt("id"), it.optString("name")) },
+            )
+        }
+    }
+
+    private fun city(cityId: Int?) = if (cityId != null) "&cityId=$cityId" else ""
+
+    fun regions() = parseRegions(Net.get("$A/regions"))
+    fun cities(region: Int, dso: Int, q: String) =
+        parseItems(Net.get("$A/cities?regionId=$region&dsoId=$dso&query=${Net.enc(q)}"))
+    fun streets(region: Int, dso: Int, cityId: Int?, q: String) =
+        parseItems(Net.get("$A/streets?regionId=$region${city(cityId)}&dsoId=$dso&query=${Net.enc(q)}"))
+    /** Не більше 20 будинків на запит (обмеження Yasno); query — підрядок номера. Повний список — HouseSearch.all. */
+    fun houses(region: Int, dso: Int, cityId: Int?, street: Int, query: String = "") =
+        parseItems(Net.get("$A/houses?regionId=$region${city(cityId)}&streetId=$street&dsoId=$dso&query=${Net.enc(query)}"))
+
+    fun group(region: Int, dso: Int, cityId: Int?, street: Int, house: Int): String {
+        val o = JSONObject(
+            Net.get("$A/group?regionId=$region${city(cityId)}&streetId=$street&houseId=$house&dsoId=$dso"),
+        )
+        return "${o.getInt("group")}.${o.getInt("subgroup")}"
+    }
+}
+
+object Repo {
+    /** Оновлює всі налаштовані адреси. Лише з фонового потоку. */
+    fun refreshAll(ctx: Context) {
+        for (p in Prefs.all(ctx)) if (p.configured) runCatching { refresh(ctx, p.pid) }
+    }
+
+    /** Тягне TG-канал (якщо є) і графіки, зводить у Snapshot, зберігає і розсилає сповіщення. */
+    @Synchronized
+    fun refresh(ctx: Context, pid: Int = Settings(ctx).current): Snapshot {
+        val cfg = Prefs(ctx, pid)
+        cfg.lastAttempt = System.currentTimeMillis()
+        val now = ZonedDateTime.now(KYIV)
+        val prev = cfg.snapshot
+        val errors = mutableListOf<String>()
+        val channel = cfg.channel
+        var group = cfg.group
+
+        var msgs: List<Parser.TgMsg>? = null
+        if (channel.isNotBlank()) {
+            try {
+                val html = Net.get("https://t.me/s/$channel")
+                msgs = Parser.parseTelegram(html)
+                Parser.channelTitle(html)?.let { if (it != cfg.channelTitle) cfg.channelTitle = it }
+                if (msgs.isEmpty()) errors += "TG: постів не знайдено (канал публічний?)"
+                cfg.addEvents(Parser.powerEvents(msgs))
+                if (!cfg.backfilled && msgs.isNotEmpty()) backfill(cfg, msgs, now)
+            } catch (e: Exception) {
+                errors += "TG: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+
+        // Канал є, а група/регіон не задані — беремо з постів СвітлоБота
+        if (msgs != null) {
+            if (group.isBlank()) Parser.tgGroup(msgs)?.let { cfg.group = it; group = it }
+            if (cfg.regionKey.isBlank()) {
+                RegionDef.guess(msgs.joinToString("\n") { it.text })?.let { cfg.setRegion(it) }
+            }
+        }
+
+        val reg = cfg.regionDef
+        // Кандидати графіків у порядку пріоритету
+        val cands = mutableListOf<DaySchedule>()
+        var anySource = false
+        var attention: String? = null
+        var dtekEmergency = false
+        var dtek: Parser.DtekResult? = null
+        // Райони адреси — щоб зрозуміти «екстрені в Бучанському та Вишгородському районах» (з адреси і постів каналу)
+        val hints = (Parser.districtsIn(cfg.address) + (msgs?.let { m -> Parser.districtsIn(m.joinToString("\n") { it.text }) } ?: emptyList())).distinct()
+        if (group.isNotBlank() && reg != null) {
+            if (reg.yasnoRegion != null) try {
+                val y = Parser.parseYasno(Net.get(Parser.yasnoUrl(cfg.region, cfg.dso)), group)
+                cands += listOfNotNull(y.first, y.second)
+                anySource = true
+            } catch (e: Exception) {
+                errors += "Yasno: ${e.message ?: e.javaClass.simpleName}"
+            }
+            if (reg.dtek != null) try {
+                val d = Parser.parseDtek(Net.get(Parser.dtekUrl(reg.dtek), ctx.cacheDir), group, hints)
+                dtek = d
+                cands += d.days
+                attention = d.attention
+                dtekEmergency = d.emergency
+                anySource = true
+            } catch (e: Exception) {
+                errors += "ДТЕК: ${e.message ?: e.javaClass.simpleName}"
+            }
+            if (reg.loe) try {
+                Parser.parseLoe(Net.get(Parser.LOE_TODAY), group)?.let { cands += it }
+                runCatching { Parser.parseLoe(Net.get(Parser.LOE_TOMORROW), group) }.getOrNull()?.let { cands += it }
+                anySource = true
+            } catch (e: Exception) {
+                errors += "ЛОЕ: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+
+        // Остання подія «Світло зникло/з'явилося»: з першої сторінки каналу, а якщо там самі новини —
+        // з уже збереженої історії (бот міг писати кілька днів тому)
+        val ev = msgs?.let { Parser.lastPowerEvent(it) } ?: msgs?.let {
+            cfg.events.maxByOrNull { it.at }?.let { e ->
+                Parser.PowerEvent(e.on, java.time.Instant.ofEpochMilli(e.at).atZone(KYIV), null)
+            }
+        }
+        // Графік з каналу — лише запасний, коли Yasno/ДТЕК нічого не дали на цей день
+        val tgScheds = msgs?.let { Parser.tgSchedules(it) }.orEmpty()
+        val today = now.toLocalDate()
+
+        fun pick(date: LocalDate, old: DaySchedule?): DaySchedule? {
+            val c = cands.filter { it.date == date }
+            val withRanges = c.firstOrNull { it.ranges.isNotEmpty() }
+                ?: tgScheds[date]?.takeIf { it.ranges.isNotEmpty() }
+            val status = when {
+                c.any { it.status == "EmergencyShutdowns" } -> "EmergencyShutdowns"
+                dtekEmergency && date == today -> "EmergencyShutdowns"
+                withRanges == null && c.any { it.status == "WaitingForSchedule" } -> "WaitingForSchedule"
+                else -> withRanges?.status ?: c.firstOrNull()?.status
+            }
+            return (withRanges ?: c.firstOrNull())?.copy(status = status) ?: old?.takeIf { it.date == date }
+        }
+
+        val okAny = msgs != null || anySource
+        val keepPrev = channel.isNotBlank() // без каналу старий live-статус не потрібен
+        // Екстрені / аварійні — лише з Yasno і ДТЕК (оголошення ДТЕК розбираємо за змістом).
+        // Пости каналу про екстрені — це пересказ тих самих оголошень, часто вже «замінено новим», тому їх не беремо.
+        val notice: String? = null
+        // Для перевірки: хто саме сказав «екстрені» і які джерела опитано
+        val why = buildList {
+            if (cands.any { it.date == today && it.status == "EmergencyShutdowns" && it.source == "yasno" }) {
+                add("Yasno: для черги $group сьогодні статус «екстрені відключення»")
+            }
+            val upd = dtek?.updated?.let { " (оновлено ${it.substringAfter(' ')})" } ?: ""
+            if (dtekEmergency) add("ДТЕК$upd: ${dtek?.check?.sentence ?: attention?.take(160)}")
+        }
+        val checked = buildList {
+            if (msgs != null) add("канал")
+            if (reg?.yasnoRegion != null && cands.any { it.source == "yasno" }) add("Yasno")
+            if (reg?.dtek != null && (cands.any { it.source == "dtek" } || attention != null)) add("ДТЕК")
+            if (reg?.loe == true && cands.any { it.source == "loe" }) add("ЛОЕ")
+        }
+        // Сповіщення Telegram могло принести подію раніше, ніж її видно на t.me/s — новіша перемагає
+        val usePrev = keepPrev && prev?.since != null && prev.powerOn != null &&
+            (ev == null || prev.since.isAfter(ev.at))
+        val todayS = pick(today, listOfNotNull(prev?.today, prev?.tomorrow).firstOrNull { it.date == today })
+        val tomorrowS = pick(today.plusDays(1), prev?.tomorrow)
+        var liveOn = if (usePrev) prev!!.powerOn else ev?.on
+        var liveSince = if (usePrev) prev!!.since else ev?.at
+        var liveNext = if (usePrev) prev!!.tgNext else ev?.next
+        // Бот каналу замовк (за графіком минули відключення, а постів немає) — віримо Yasno/ДТЕК, а не каналу
+        val scheds = cfg.schedHistory.toMutableMap().apply {
+            todayS?.let { put(it.date, it.ranges) }
+            tomorrowS?.let { put(it.date, it.ranges) }
+        }
+        // пости з напругою («у нормі: 227 V», «Звіт за добу») — бот живий і світло є, навіть якщо подій давно не було
+        val beat = msgs?.let { Parser.lastHeartbeat(it) }
+        val alive = beat != null && liveSince != null && beat.isAfter(liveSince) && liveOn == true &&
+            Duration.between(beat, now).toHours() < 26
+        val stale = channel.isNotBlank() && !alive && Parser.channelStale(liveSince, now, scheds)
+        if (stale) {
+            errors += "Канал: останній пост про світло ${liveSince?.let { Texts.time(it, now) }} — бот каналу, схоже, не працює. Показую за графіком."
+            liveOn = null; liveSince = null; liveNext = null
+        }
+        // Напруга — лише якщо канал її публікує (СвітлоБот з вимірюванням напруги)
+        var volt: Parser.Volt? = null
+        var voltDay: String? = null
+        if (channel.isNotBlank()) {
+            volt = msgs?.let { Parser.lastVoltage(it) }
+            voltDay = msgs?.let { Parser.voltReport(it) } ?: prev?.voltDay
+            if (volt == null && prev?.volt == null && msgs != null && cfg.mark("voltScan") != channel &&
+                (voltDay != null || Parser.lastHeartbeat(msgs) != null)
+            ) {
+                cfg.setMark("voltScan", channel)
+                volt = findOlderVolt(cfg, msgs)
+            }
+            volt = listOfNotNull(volt, prev?.volt).maxByOrNull { it.at }
+        }
+        val snap = Snapshot(
+            volt = volt,
+            voltDay = voltDay,
+            powerOn = liveOn,
+            since = liveSince,
+            tgNext = liveNext,
+            today = todayS,
+            tomorrow = tomorrowS,
+            notice = notice,
+            fetchedAt = if (okAny) now else prev?.fetchedAt,
+            errors = errors,
+            attention = (attention?.let { a ->
+                val c = dtek?.check
+                when {
+                    c?.state == Parser.Em.PARTIAL ->
+                        "екстрені лише в ${c.districts.joinToString(", ") { "${it}ому" }} р-ні(ах); твій район невідомий — вкажи канал СвітлоБота або адресу з районом.\n$a"
+                    c?.state == Parser.Em.NO && c.districts.isNotEmpty() ->
+                        "екстрені в ${c.districts.joinToString(", ") { "${it}ому" }} р-ні(ах), твого району це не стосується.\n$a"
+                    else -> a
+                }
+            }) ?: prev?.attention?.takeIf { !okAny },
+            why = why,
+            checked = checked,
+        )
+        cfg.snapshot = snap
+        cfg.rememberSchedule(snap.today, today)
+        cfg.rememberSchedule(snap.tomorrow, today)
+        runCatching { Notifier.onUpdate(ctx, cfg, snap, now) }
+        return snap
+    }
+
+    /** Один раз гортає канал назад (до ~8 днів), щоб одразу була статистика за тиждень. */
+    private fun backfill(cfg: Prefs, first: List<Parser.TgMsg>, now: ZonedDateTime) {
+        var oldest = first
+        repeat(8) {
+            val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return@repeat
+            if (oldest.minOf { it.time }.isBefore(now.minusDays(8))) return@repeat
+            val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/${cfg.channel}?before=$minId")) }.getOrNull()
+                ?: return@repeat
+            if (page.isEmpty()) return@repeat
+            cfg.addEvents(Parser.powerEvents(page))
+            oldest = page
+        }
+        cfg.backfilled = true
+    }
+
+    /**
+     * Канал публікує напругу, але на першій сторінці лише «Звіт за добу» — один раз гортаємо назад
+     * (до 6 сторінок), щоб знайти останнє значення. Бот пише напругу лише при зміні.
+     */
+    private fun findOlderVolt(cfg: Prefs, first: List<Parser.TgMsg>): Parser.Volt? {
+        var oldest = first
+        repeat(6) {
+            val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return null
+            val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/${cfg.channel}?before=$minId")) }.getOrNull()
+            if (page.isNullOrEmpty()) return null
+            Parser.lastVoltage(page)?.let { return it }
+            oldest = page
+        }
+        return null
+    }
+
+    fun evtNow(on: Boolean, at: ZonedDateTime) = PowerEvt(at.toInstant().toEpochMilli(), on)
+}

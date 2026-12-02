@@ -1,0 +1,1563 @@
+// Variables used by Scriptable.
+// These must be at the very top of the file. Do not edit.
+// icon-color: deep-green; icon-glyph: bolt;
+
+// ⚡ Світло — віджет відключень для iPhone (Scriptable)
+// Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
+// Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
+
+const VERSION = 10
+const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
+const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
+  ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
+
+// ---------------------------------------------------------------- регіони
+
+const REGIONS = [
+  { key: "kyiv", title: "Київ", yasno: 25, dso: 902, dtek: "kyiv", loe: false, lookup: "https://www.dtek-kem.com.ua/ua/shutdowns" },
+  { key: "dnipro", title: "Дніпро та область", yasno: 3, dso: 301, dtek: "dnipro", loe: false, lookup: "https://www.dtek-dnem.com.ua/ua/shutdowns" },
+  { key: "kyiv-region", title: "Київська область", yasno: null, dtek: "kyiv-region", loe: false, lookup: "https://www.dtek-krem.com.ua/ua/shutdowns" },
+  { key: "odesa", title: "Одеса та область", yasno: null, dtek: "odesa", loe: false, lookup: "https://www.dtek-oem.com.ua/ua/shutdowns" },
+  { key: "lviv", title: "Львівська область", yasno: null, dtek: null, loe: true, lookup: "https://poweron.loe.lviv.ua/" },
+  { key: "other", title: "Інша область", yasno: null, dtek: null, loe: false, lookup: null },
+]
+const regionByKey = k => REGIONS.find(r => r.key === k) || null
+
+function guessRegion(text) {
+  if (/Київська\s+обл/.test(text)) return "kyiv-region"
+  if (text.includes("м. Київ")) return "kyiv"
+  // канали-групи без адреси в постах: «…у Бучанському районі», «на Київщині»
+  if (/Київщин|(Бучанськ|Броварськ|Бориспільськ|Обухівськ|Фастівськ|Вишгородськ|Білоцерківськ)\S*\s+район/.test(text)) return "kyiv-region"
+  if (text.includes("Дніпр")) return "dnipro"
+  if (text.includes("Одес")) return "odesa"
+  if (text.includes("Львів")) return "lviv"
+  return null
+}
+
+// ---------------------------------------------------------------- сховище
+
+const fm = FileManager.local()
+const dir = fm.joinPath(fm.documentsDirectory(), "svitlo")
+if (!fm.fileExists(dir)) fm.createDirectory(dir, true)
+const cfgPath = fm.joinPath(dir, "config.json")
+const cachePath = id => fm.joinPath(dir, id === 0 ? "cache.json" : `cache-${id}.json`)
+
+function readJson(p, def) {
+  try { return fm.fileExists(p) ? JSON.parse(fm.readString(p)) : def } catch (e) { return def }
+}
+const writeJson = (p, v) => fm.writeString(p, JSON.stringify(v))
+
+const PROFILE_DEFAULTS = { regionKey: "", region: 25, dso: 902, group: "", address: "", channel: "", channelTitle: "" }
+
+/** Налаштування застосунку + список адрес. Версія 1 мала одну адресу прямо в корені — переносимо її в «Дім». */
+function loadApp() {
+  const raw = readJson(cfgPath, {})
+  let app
+  if (raw.profiles) app = raw
+  else {
+    const p0 = Object.assign({ id: 0, name: "Дім" }, PROFILE_DEFAULTS)
+    for (const k of Object.keys(PROFILE_DEFAULTS)) if (raw[k] != null) p0[k] = raw[k]
+    app = { profiles: [p0], current: 0, notify: { power: raw.notify !== false } }
+  }
+  app.notify = Object.assign({ power: true, remind: true, remindMin: 30, sched: true, emerg: true }, app.notify || {})
+  app.look = Object.assign({ light: false, timer: false }, app.look || {})
+  app.profiles = app.profiles.map(p => Object.assign({}, PROFILE_DEFAULTS, p))
+  if (!app.profiles.length) app.profiles = [Object.assign({ id: 0, name: "Дім" }, PROFILE_DEFAULTS)]
+  return app
+}
+const app = loadApp()
+const saveApp = () => writeJson(cfgPath, app)
+
+/** Активна адреса (для віджета — з параметра віджета). */
+let cfg = app.profiles.find(p => p.id === app.current) || app.profiles[0]
+const saveCfg = () => saveApp()
+
+function profileFromParam(param) {
+  if (!param) return null
+  const q = String(param).trim().toLowerCase()
+  return app.profiles.find(p => p.name.toLowerCase() === q) || app.profiles.find(p => p.name.toLowerCase().startsWith(q)) || null
+}
+
+// ---------------------------------------------------------------- утиліти часу
+
+const pad2 = n => String(n).padStart(2, "0")
+const ymd = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
+const hhmm = min => { const m = min > 0 && min % 1440 === 0 ? 1440 : min % 1440; return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}` }
+const fmtTime = (d, now) => ymd(d) === ymd(now)
+  ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  : `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+
+function dur(mins) {
+  mins = Math.max(0, Math.floor(mins))
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60
+  if (d > 0) return `${d} д ${h} год`
+  if (h > 0 && m > 0) return `${h} год ${m} хв`
+  if (h > 0) return `${h} год`
+  return `${m} хв`
+}
+const timerText = m => m >= 60 ? `${Math.floor(m / 60)}:${pad2(m % 60)}` : `${m} хв`
+
+// ---------------------------------------------------------------- мережа
+
+async function get(url, json) {
+  const r = new Request(url)
+  r.headers = { "User-Agent": "Mozilla/5.0 (iPhone) SvitloWidget/ios-" + VERSION, "Accept-Language": "uk" }
+  r.timeoutInterval = 20
+  return json ? await r.loadJSON() : await r.loadString()
+}
+
+// ---------------------------------------------------------------- Telegram (t.me/s/канал)
+
+function htmlToText(s) {
+  let t = s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "</p>\n").replace(/<[^>]+>/g, "")
+  t = t.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+  return t.split("\n").map(l => l.trim()).join("\n").trim()
+}
+
+function parseTelegram(html) {
+  const out = []
+  for (const part of html.split("tgme_widget_message_wrap").slice(1)) {
+    const t = /class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(part)
+    const times = [...part.matchAll(/<time datetime="([^"]+)"/g)]
+    if (!t || !times.length) continue
+    const time = new Date(times[times.length - 1][1])
+    if (isNaN(time)) continue
+    const id = /data-post="[^"/]+\/(\d+)"/.exec(part)
+    out.push({ time, text: htmlToText(t[1]), id: id ? +id[1] : 0 })
+  }
+  return out.sort((a, b) => a.time - b.time)
+}
+
+const channelTitle = html => { const m = /<meta property="og:title" content="([^"]*)"/.exec(html); return m ? htmlToText(m[1]) : "" }
+
+function eventOf(m) {
+  const r = /(\d{1,2}):(\d{2})\s+Світло\s+(з.явилося|зникло)/.exec(m.text)
+  if (!r) return null
+  const at = new Date(m.time)
+  at.setHours(+r[1], +r[2], 0, 0)
+  if (at - m.time > 2 * 60000) at.setDate(at.getDate() - 1)
+  const n1 = /Наступне планове:\s*(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/.exec(m.text)
+  const n2 = /Очікуємо за розкладом о\s*(\d{1,2}:\d{2})/.exec(m.text)
+  return {
+    on: r[3] !== "зникло", at,
+    next: n1 ? `Наступне планове: ${n1[1]}–${n1[2]}` : n2 ? `Очікуємо за розкладом о ${n2[1]}` : null,
+  }
+}
+
+function lastPowerEvent(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) { const e = eventOf(msgs[i]); if (e) return e }
+  return null
+}
+
+const powerEvents = msgs => msgs.map(eventOf).filter(Boolean).map(e => [e.at.getTime(), e.on ? 1 : 0])
+
+const MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"]
+const SCHED_HEAD = /Графік відключень|Змінився графік|Коригування змін графіка|🔖\s*на (сьогодні|завтра)/g
+const rangesIn = t => [...t.matchAll(/(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})/g)]
+  .map(x => ({ s: +x[1] * 60 + +x[2], e: +x[3] * 60 + +x[4], p: false }))
+  .filter(r => r.e > r.s && r.e <= 1440)
+
+function dateIn(text, base) {
+  let d, mo
+  const a = new RegExp(`\\b(\\d{1,2})\\s+(${MONTHS.join("|")})`, "i").exec(text)
+  const b = /\b(\d{2})\.(\d{2})(?:\.(\d{2,4}))?\b/.exec(text)
+  if (a) { d = +a[1]; mo = MONTHS.indexOf(a[2].toLowerCase()) } else if (b) { d = +b[1]; mo = +b[2] - 1 } else return null
+  let p = new Date(base.getFullYear(), mo, d)
+  if (p < addDays(base, -180)) p = new Date(base.getFullYear() + 1, mo, d)
+  if (p > addDays(base, 180)) p = new Date(base.getFullYear() - 1, mo, d)
+  return p
+}
+
+// Графіки з постів каналу по днях (новіший пост перемагає): «Графік відключень, 1.1 група»,
+// «Графік відключень на середу, 2 грудня» (кілька днів в одному пості), «Змінився графік … Стало: …», «🔖 на сьогодні: 🪫/🔋».
+function tgSchedules(msgs) {
+  const out = {}
+  for (const m of msgs) {
+    const heads = [...m.text.matchAll(SCHED_HEAD)]
+    heads.forEach((h, i) => {
+      const sec = m.text.slice(h.index, i + 1 < heads.length ? heads[i + 1].index : m.text.length)
+      const head = sec.split("\n")[0]
+      const date = head.includes("на завтра") ? addDays(m.time, 1) : (dateIn(head, m.time) || m.time)
+      let rs
+      if (/^(Змінився|Коригування)/.test(h[0])) {
+        const st = sec.split("\n").find(l => l.trim().startsWith("Стало:"))
+        if (!st) return
+        rs = rangesIn(st)
+      } else rs = rangesIn(sec.split("\n").filter(l => !/🔋|Додали|Скасували|Далі/.test(l)).join("\n"))
+      out[ymd(date)] = { date: ymd(date), ranges: mergeRanges(rs), status: null, source: "tg" }
+    })
+  }
+  return out
+}
+
+// «Пульс» бота з напругою («у нормі: 227.5 V», «Звіт за добу … Напруга … V») — бот живий і світло є
+// Напруга з каналу (не в усіх каналах). Норма 230 V ±10% = 207…253. Бот пише лише при зміні — остання і є поточна.
+// «Станом на 00:03 у нормі: 229.1 V», «Напруга піднялась 215 → 225 V о 23:13», «Низька напруга 207 V, з 01:19»
+const voltState = v => (v < 207 ? "low" : v > 253 ? "high" : "ok")
+function lastVoltage(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i], t = m.text
+    if (t.includes("Звіт за добу")) continue
+    if (!/напруг|нормі/i.test(t)) continue
+    const a = /(\d{2,3}(?:[.,]\d+)?)\s*→\s*(\d{2,3}(?:[.,]\d+)?)\s*V\b/.exec(t)
+    const o = /(\d{2,3}(?:[.,]\d+)?)\s*V\b/.exec(t)
+    const raw = a ? a[2] : o ? o[1] : null
+    const v = raw ? parseFloat(raw.replace(",", ".")) : NaN
+    if (!(v >= 100)) continue
+    let at = new Date(m.time)
+    const tm = /(?:Станом на|(?:^|[^\p{L}])[оз])\s+(\d{1,2}):(\d{2})/u.exec(t)
+    if (tm && +tm[1] <= 23 && +tm[2] <= 59) {
+      at.setHours(+tm[1], +tm[2], 0, 0)
+      if (at - m.time > 2 * 60000) at = addDays(at, -1)
+    }
+    return { v, at: at.toISOString(), u: /не підтверджен/i.test(t) }
+  }
+  return null
+}
+function voltReport(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const t = msgs[i].text
+    const d = /Напруга:\s*(мін[^|\n]*?V)/.exec(t)
+    if (!t.includes("Звіт за добу") || !d) continue
+    const o = /Поза нормою:\s*([^|\n#]+)/.exec(t)
+    return d[1].trim() + (o ? ` · поза нормою: ${o[1].trim()}` : "")
+  }
+  return null
+}
+// «⚡ 226 V» / «⚠ 205 V»; null — канал напругу не публікує або світла немає
+function voltLabel(snap) {
+  const v = snap && snap.volt
+  if (!v || snap.powerOn !== true) return null // лише коли канал підтверджує, що світло є
+  const n = `${Math.round(v.v)} V${v.u ? "?" : ""}`
+  return voltState(v.v) === "ok" ? `⚡ ${n}` : `⚠ ${n}`
+}
+
+function lastHeartbeat(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if ([...msgs[i].text.matchAll(/(\d{3})(?:[.,]\d+)?\s*V\b/g)].some(x => +x[1] >= 150)) return msgs[i].time
+  }
+  return null
+}
+
+// Бот каналу замовк: подій давно немає, а за графіком минули відключення — віримо Yasno/ДТЕК
+function channelStale(lastAt, now, scheds) {
+  if (!lastAt) return false
+  const ageH = (now - lastAt) / 3600000
+  if (ageH >= 48) return true
+  const wins = []
+  for (let d = new Date(lastAt.getFullYear(), lastAt.getMonth(), lastAt.getDate()); d <= now; d = addDays(d, 1)) {
+    for (const r of (scheds[ymd(d)] || []).filter(r => !r.p).sort((a, b) => a.s - b.s)) {
+      const s = new Date(d.getTime() + r.s * 60000), e = new Date(d.getTime() + r.e * 60000)
+      const l = wins[wins.length - 1]
+      if (l && s <= l[1]) l[1] = new Date(Math.max(l[1], e)); else wins.push([s, e])
+    }
+  }
+  const missed = wins.filter(([s, e]) => s - lastAt > 20 * 60000 && now - e > 20 * 60000).length
+  return missed >= 2 || (missed >= 1 && ageH >= 24)
+}
+
+// Пост СвітлоБота про екстрені: «🚨 адреса · черга · Аварійні ремонтні роботи…», «📢 ДТЕК повідомляє: …графіки не діють».
+// Не чинний: «❎ неактуально», після нього «✅ …знято» / 📢 без екстрених, минуло «орієнтовно до HH:MM» + 3 год або 24 год.
+// Новий «Графік відключень» екстрені НЕ скасовує — бот публікує графік і під час них.
+const isNoticePost = t => t.startsWith("🚨") ||
+  ((t.startsWith("📢") || t.startsWith("⚠") || t.startsWith("❗") || /графік не діє|графіки не діють/i.test(t)) && isEmergencyText(t))
+const isEndPost = t => t.startsWith("✅") || /знято|скасовано/i.test(t) || (t.startsWith("📢") && !isEmergencyText(t))
+
+function tgNoticeFull(msgs, now) {
+  let i = -1
+  msgs.forEach((m, k) => { if (isNoticePost(m.text)) i = k })
+  if (i < 0) return null
+  const n = msgs[i]
+  if (/неактуально/i.test(n.text)) return null
+  if (msgs.slice(i + 1).some(m => isEndPost(m.text))) return null
+  if (n.time - now > 5 * 60000 || now - n.time >= 24 * 3600000) return null
+  const u = /орієнтовно до\s*(\d{1,2}):(\d{2})/.exec(n.text)
+  if (u && +u[1] <= 23 && +u[2] <= 59) {
+    let until = new Date(n.time); until.setHours(+u[1], +u[2], 0, 0)
+    if (until < n.time - 3600000) until = addDays(until, 1)
+    if (now - until > 3 * 3600000) return null
+  }
+  return { text: noticeText(n.text), at: n.time }
+}
+const tgNotice = (msgs, now) => { const n = tgNoticeFull(msgs, now); return n ? n.text : null }
+
+function noticeText(t) {
+  const lines = t.split("\n").map(l => l.trim()).filter(l => l && !l.startsWith("❎") && !l.startsWith("🔄"))
+  const first = lines[0]
+  if (!first) return "екстрені відключення"
+  if (first.startsWith("🚨")) {
+    const parts = first.split("·").map(p => p.trim()).filter(p => p && !p.startsWith("🚨") && !p.startsWith("черга"))
+    return (parts.join(" · ") || first.replace(/^🚨/, "").trim()).slice(0, 120)
+  }
+  // «⚠️Екстрені відключення у Бучанському районі з 08:23» — заголовок і є суть
+  const head = first.replace(/^[^\p{L}\p{N}]+/u, "")
+  if (!first.startsWith("📢") && isEmergencyText(head)) return head.slice(0, 120)
+  const body = lines.slice(first.startsWith("📢") ? 1 : 0).join(" ")
+  const sentence = body.replace(/([.!])\s+/g, "$1\n").split("\n").find(s => isEmergencyText(s))
+  return (sentence || body || first).trim().slice(0, 160)
+}
+
+function tgGroup(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    for (const re of [/черга\s+(\d{1,2}\.\d)/, /(\d{1,2}\.\d)\s+група/, /[Гг]рупа\s+(\d{1,2}\.\d)/]) {
+      const m = re.exec(msgs[i].text)
+      if (m) return m[1]
+    }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------- Yasno / ДТЕК / ЛОЕ
+
+function parseYasno(j, group) {
+  const g = j && j[group]
+  if (!g) return []
+  const out = []
+  for (const key of ["today", "tomorrow"]) {
+    const d = g[key]
+    if (!d || !d.date) continue
+    const slots = d.slots || []
+    const maxEnd = Math.max(0, ...slots.map(s => +s.end || 0))
+    const k = maxEnd > 0 && maxEnd <= 24 ? 60 : 1
+    const ranges = slots.filter(s => /definite|possib/i.test(s.type || ""))
+      .map(s => ({ s: Math.round(s.start * k), e: Math.round(s.end * k), p: /possib/i.test(s.type) }))
+    out.push({ date: d.date.slice(0, 10), ranges, status: d.status || null, source: "yasno" })
+  }
+  return out
+}
+
+// «…щоб уникнути екстрених/аварійних відключень» — порада, а не екстрені
+const isEmergencyText = t => !!t &&
+  /аварійн|екстрені відключення|екстрене відключення|не діють|не діє/i.test(t.replace(/уникнути\s+\S+\s+відключень/gi, ""))
+
+function mergeRanges(list) {
+  const out = []
+  for (const r of list.slice().sort((a, b) => a.s - b.s)) {
+    const l = out[out.length - 1]
+    if (l && l.p === r.p && r.s <= l.e) l.e = Math.max(l.e, r.e)
+    else out.push(Object.assign({}, r))
+  }
+  return out
+}
+
+// ---- оголошення ДТЕК за змістом: «введені екстрені» — так; «щоб уникнути екстрених», «скасовано» — ні;
+// «в Бучанському та Вишгородському районах застосовуються екстрені» — лише для цих районів
+const EM_POS = /екстрені відключення|екстрене відключення|аварійн\S*\s+відключен|графік\S*(\s+\S+){0,3}\s+не\s+ді|застосовуються екстрені|введен\S* екстрен/i
+const EM_END = /скасован|скасував|знят|відмінен|завершен|припинен|більше не застосов/i
+const DISTRICT_WORD = /([А-ЯІЇЄҐ][а-яіїєґʼ'’]+?(?:ськ|цьк|зьк))[а-яіїєґ]*/g
+// без lookbehind (?<=…) — його немає в iOS до 16.4, і скрипт там узагалі б не запустився
+const sentencesOf = t => t.replace(/([.!?])\s+/g, "$1\n").split(/\n+/).map(s => s.trim()).filter(Boolean)
+const districtsIn = t => [...new Set(sentencesOf(t || "").filter(s => /район/i.test(s)).flatMap(s => [...s.matchAll(DISTRICT_WORD)].map(m => m[1])))]
+
+function classifyEmergency(text, hints) {
+  if (!text) return { state: "no", districts: [] }
+  const pos = sentencesOf(text.replace(/уникнути\s+\S+\s+відключень/gi, "")).filter(s => EM_POS.test(s) && !EM_END.test(s))
+  if (!pos.length) return { state: "no", districts: [] }
+  const districts = districtsIn(pos.join("\n"))
+  const sentence = pos[0].slice(0, 200)
+  if (!districts.length) return { state: "yes", sentence, districts }
+  const h = (hints || []).map(x => x.toLowerCase())
+  if (!h.length) return { state: "partial", sentence, districts }
+  return { state: districts.some(d => h.includes(d.toLowerCase())) ? "yes" : "no", sentence, districts }
+}
+
+function parseDtek(j, group, hints) {
+  const attention = j && j.attention && j.attention.text ? j.attention.text.trim() : null
+  const check = classifyEmergency(attention, hints)
+  const emergency = check.state === "yes"
+  const updated = j && j.fact && j.fact.update || null
+  const todayKey = j && j.fact && j.fact.today != null ? String(j.fact.today) : null
+  const data = j && j.fact && j.fact.data
+  const days = []
+  if (data) for (const k of Object.keys(data)) {
+    const g = data[k]["GPV" + group]
+    if (!g) continue
+    const raw = []
+    for (let h = 1; h <= 24; h++) {
+      const s = (h - 1) * 60
+      const v = g[String(h)]
+      if (v === "no") raw.push({ s, e: s + 60, p: false })
+      else if (v === "first") raw.push({ s, e: s + 30, p: false })
+      else if (v === "second") raw.push({ s: s + 30, e: s + 60, p: false })
+      else if (v === "maybe") raw.push({ s, e: s + 60, p: true })
+      else if (v === "mfirst") raw.push({ s, e: s + 30, p: true })
+      else if (v === "msecond") raw.push({ s: s + 30, e: s + 60, p: true })
+    }
+    // екстрені — лише на «сьогодні» ДТЕК, не на завтрашній графік
+    const em = emergency && (todayKey == null || todayKey === k)
+    days.push({ date: ymd(new Date(+k * 1000)), ranges: mergeRanges(raw), status: em ? "EmergencyShutdowns" : "ScheduleApplies", source: "dtek" })
+  }
+  return { days, attention, emergency, check, updated }
+}
+
+function parseLoe(j, group) {
+  const html = j && j.rawHtml
+  if (!html) return null
+  const text = htmlToText(html)
+  const d = /відключень на (\d{2})\.(\d{2})\.(\d{4})/.exec(text)
+  if (!d) return null
+  const date = `${d[3]}-${d[2]}-${d[1]}`
+  const line = text.split("\n").find(l => l.startsWith(`Група ${group}.`) || l.startsWith(`Група ${group} `))
+  if (!line) return { date, ranges: [], status: null, source: "loe" }
+  const ranges = [...line.matchAll(/з (\d{1,2}):(\d{2}) до (\d{1,2}):(\d{2})/g)]
+    .map(x => ({ s: +x[1] * 60 + +x[2], e: +x[3] * 60 + +x[4], p: false })).filter(r => r.e > r.s && r.e <= 1440)
+  return { date, ranges, status: "ScheduleApplies", source: "loe" }
+}
+
+// ---------------------------------------------------------------- історія та статистика
+
+const KEEP_MS = 15 * 86400000
+
+function mergeEvents(old, add, nowMs) {
+  const byMin = new Map()
+  for (const e of [...(old || []), ...add].sort((a, b) => a[0] - b[0])) {
+    if (e[0] < nowMs - KEEP_MS) continue
+    byMin.set(Math.floor(e[0] / 60000), e)
+  }
+  const out = []
+  for (const e of [...byMin.values()].sort((a, b) => a[0] - b[0])) if (!out.length || out[out.length - 1][1] !== e[1]) out.push(e)
+  return out
+}
+
+/** Хвилини зі світлом / без / невідомо по днях за останні n діб. */
+function dayStats(events, schedHist, now, n, live) {
+  const ev = (events || []).slice().sort((a, b) => a[0] - b[0])
+  const out = []
+  for (let back = n - 1; back >= 0; back--) {
+    const d0 = addDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()), -back)
+    const start = d0.getTime()
+    const end = Math.min(addDays(d0, 1).getTime(), now.getTime())
+    let on = 0, off = 0, unk = 0
+    if (end > start) {
+      let st = null
+      for (const e of ev) if (e[0] <= start) st = e[1]
+      let t = start
+      for (const e of ev) {
+        if (e[0] <= start) continue
+        if (e[0] >= end) break
+        if (st === 1) on += e[0] - t; else if (st === 0) off += e[0] - t; else unk += e[0] - t
+        st = e[1]; t = e[0]
+      }
+      if (st === 1) on += end - t; else if (st === 0) off += end - t; else unk += end - t
+    }
+    const date = ymd(d0)
+    const rs = schedHist && schedHist[date]
+    let planned = null
+    if (rs) {
+      const limit = date === ymd(now) ? now.getHours() * 60 + now.getMinutes() : 1440
+      planned = rs.filter(r => !r.p).reduce((a, r) => a + Math.max(0, Math.min(r.e, limit) - r.s), 0)
+    }
+    out.push({ date, d0, on: Math.round(on / 60000), off: Math.round(off / 60000), unk: Math.round(unk / 60000), planned, live })
+  }
+  return out
+}
+
+function weekTitle(st) {
+  if (st.some(d => d.live)) {
+    const on = st.reduce((a, d) => a + d.on, 0), off = st.reduce((a, d) => a + d.off, 0)
+    if (on + off === 0) return "Статистика збирається…"
+    return `Світло за тиждень: ${Math.floor(on * 100 / (on + off))}% часу · ${Math.floor(on / 60)} год`
+  }
+  const pl = st.filter(d => d.planned != null)
+  if (!pl.length) return "Статистика збирається…"
+  return `За графіком без світла: ${Math.floor(pl.reduce((a, d) => a + d.planned, 0) / 60)} год за ${pl.length} дн.`
+}
+
+// ---------------------------------------------------------------- збір даних
+
+async function refresh() {
+  const now = new Date()
+  const prev = readJson(cachePath(cfg.id), {})
+  const errors = []
+  let msgs = null
+  let events = prev.events || []
+
+  if (cfg.channel) {
+    try {
+      const html = await get(`https://t.me/s/${cfg.channel}`)
+      msgs = parseTelegram(html)
+      const t = channelTitle(html)
+      if (t) cfg.channelTitle = t
+      if (!cfg.group) { const g = tgGroup(msgs); if (g) cfg.group = g }
+      if (!cfg.regionKey) {
+        const r = regionByKey(guessRegion(msgs.map(m => m.text).join("\n")))
+        if (r) { cfg.regionKey = r.key; if (r.yasno) { cfg.region = r.yasno; cfg.dso = r.dso } }
+      }
+      saveCfg()
+      events = mergeEvents(events, powerEvents(msgs), now.getTime())
+      // один раз гортаємо канал назад, щоб одразу була статистика за тиждень
+      if (!prev.backfilled && msgs.length) {
+        let oldest = msgs
+        for (let i = 0; i < 6; i++) {
+          const ids = oldest.map(m => m.id).filter(x => x > 0)
+          if (!ids.length || oldest[0].time < addDays(now, -8)) break
+          try {
+            const page = parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${Math.min(...ids)}`))
+            if (!page.length) break
+            events = mergeEvents(events, powerEvents(page), now.getTime())
+            oldest = page
+          } catch (e) { break }
+        }
+        prev.backfilled = true
+      }
+    } catch (e) { errors.push("TG: " + e) }
+  }
+
+  const reg = regionByKey(cfg.regionKey)
+  const cands = []
+  let attention = null, dtekEmergency = false, anySource = false, dtek = null
+  // райони адреси — з адреси і постів каналу («…у Бучанському районі»)
+  const hints = [...new Set([...districtsIn(cfg.address), ...(msgs ? districtsIn(msgs.map(m => m.text).join("\n")) : [])])]
+  if (cfg.group && reg) {
+    if (reg.yasno) try {
+      cands.push(...parseYasno(await get(`https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/${cfg.region}/dsos/${cfg.dso}/planned-outages`, true), cfg.group))
+      anySource = true
+    } catch (e) { errors.push("Yasno: " + e) }
+    if (reg.dtek) try {
+      const d = parseDtek(await get(`https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/${reg.dtek}.json`, true), cfg.group, hints)
+      dtek = d
+      cands.push(...d.days); attention = d.attention; dtekEmergency = d.emergency; anySource = true
+    } catch (e) { errors.push("ДТЕК: " + e) }
+    if (reg.loe) try {
+      const t = parseLoe(await get("https://api.loe.lviv.ua/api/menu_items/238", true), cfg.group)
+      if (t) cands.push(t)
+      try { const m = parseLoe(await get("https://api.loe.lviv.ua/api/menu_items/256", true), cfg.group); if (m) cands.push(m) } catch (e) {}
+      anySource = true
+    } catch (e) { errors.push("ЛОЕ: " + e) }
+  }
+
+  // остання подія: з першої сторінки, а якщо там самі новини — зі збереженої історії
+  let ev = msgs ? lastPowerEvent(msgs) : null
+  if (msgs && !ev && events.length) {
+    const e = events.reduce((a, b) => (b[0] > a[0] ? b : a))
+    ev = { on: !!e[1], at: new Date(e[0]), next: null }
+  }
+  // графік з каналу — лише запасний, коли Yasno/ДТЕК нічого не дали на цей день
+  const tgS = msgs ? tgSchedules(msgs) : {}
+  const today = ymd(now)
+
+  function pick(date, old) {
+    const c = cands.filter(x => x.date === date)
+    const withR = c.find(x => x.ranges.length) || (tgS[date] && tgS[date].ranges.length ? tgS[date] : null)
+    let status
+    if (c.some(x => x.status === "EmergencyShutdowns") || (dtekEmergency && date === today)) status = "EmergencyShutdowns"
+    else if (!withR && c.some(x => x.status === "WaitingForSchedule")) status = "WaitingForSchedule"
+    else status = withR ? withR.status : (c[0] ? c[0].status : null)
+    const base = withR || c[0]
+    if (base) return Object.assign({}, base, { status })
+    return old && old.date === date ? old : null
+  }
+
+  const prevToday = [prev.today, prev.tomorrow].find(d => d && d.date === today)
+  const okAny = msgs !== null || anySource
+  // екстрені / аварійні — лише з Yasno і ДТЕК; пости каналу — пересказ, часто вже «замінено новим»
+  const notice = null
+  // для перевірки: хто саме сказав «екстрені» і які джерела опитано
+  const why = []
+  if (cands.some(x => x.date === today && x.status === "EmergencyShutdowns" && x.source === "yasno")) why.push(`Yasno: для черги ${cfg.group} сьогодні статус «екстрені відключення»`)
+  if (dtekEmergency) why.push(`ДТЕК${dtek && dtek.updated ? ` (оновлено ${dtek.updated.split(" ").pop()})` : ""}: ` + ((dtek && dtek.check.sentence) || (attention || "").slice(0, 160)))
+  if (attention && dtek && dtek.check.districts.length && !dtekEmergency) {
+    const ds = dtek.check.districts.map(d => d + "ому").join(", ")
+    attention = (dtek.check.state === "partial"
+      ? `екстрені лише в ${ds} р-ні(ах); твій район невідомий — вкажи канал СвітлоБота або адресу з районом.\n`
+      : `екстрені в ${ds} р-ні(ах), твого району це не стосується.\n`) + attention
+  }
+  const checked = []
+  if (msgs) checked.push("канал")
+  if (cands.some(x => x.source === "yasno")) checked.push("Yasno")
+  if (cands.some(x => x.source === "dtek") || attention) checked.push("ДТЕК")
+  if (cands.some(x => x.source === "loe")) checked.push("ЛОЕ")
+  let powerOn = ev ? ev.on : (cfg.channel ? prev.powerOn : null)
+  let since = ev ? ev.at.toISOString() : (cfg.channel ? prev.since : null)
+  let tgNext = ev ? ev.next : (cfg.channel ? prev.tgNext : null)
+  const todayS = pick(today, prevToday), tomorrowS = pick(ymd(addDays(now, 1)), prev.tomorrow)
+  if (cfg.channel && since) {
+    const scheds = Object.assign({}, prev.schedHist || {})
+    for (const d of [todayS, tomorrowS]) if (d) scheds[d.date] = d.ranges
+    const beat = msgs ? lastHeartbeat(msgs) : null
+    const alive = beat && powerOn === true && beat > new Date(since) && now - beat < 26 * 3600000
+    if (!alive && channelStale(new Date(since), now, scheds)) {
+      errors.push(`Канал: останній пост про світло ${fmtTime(new Date(since), now)} — бот каналу, схоже, не працює. Показую за графіком.`)
+      powerOn = null; since = null; tgNext = null
+    }
+  }
+  // напруга — лише якщо канал її публікує
+  let volt = null, voltDay = null
+  if (cfg.channel) {
+    volt = msgs ? lastVoltage(msgs) : null
+    voltDay = (msgs && voltReport(msgs)) || prev.voltDay || null
+    // на першій сторінці лише «Звіт за добу» — один раз гортаємо назад до 6 сторінок
+    if (!volt && !prev.volt && msgs && prev.voltScan !== cfg.channel && (voltDay || lastHeartbeat(msgs))) {
+      prev.voltScan = cfg.channel
+      let oldest = msgs
+      for (let i = 0; i < 6 && !volt; i++) {
+        const ids = oldest.map(m => m.id).filter(x => x > 0)
+        if (!ids.length) break
+        try {
+          const page = parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${Math.min(...ids)}`))
+          if (!page.length) break
+          volt = lastVoltage(page)
+          oldest = page
+        } catch (e) { break }
+      }
+    }
+    if (prev.volt && (!volt || new Date(prev.volt.at) > new Date(volt.at))) volt = prev.volt
+  }
+  const snap = {
+    volt,
+    voltDay,
+    voltScan: prev.voltScan || null,
+    powerOn,
+    since,
+    tgNext,
+    today: todayS,
+    tomorrow: tomorrowS,
+    notice,
+    attention: attention || (okAny ? null : prev.attention || null),
+    why,
+    checked,
+    fetchedAt: okAny ? now.toISOString() : prev.fetchedAt || null,
+    errors,
+    events,
+    backfilled: !!prev.backfilled,
+    schedHist: prev.schedHist || {},
+    marks: prev.marks || {},
+    lastUpdateCheck: prev.lastUpdateCheck || 0,
+  }
+  for (const d of [snap.today, snap.tomorrow]) {
+    if (d && (d.ranges.length || d.status === "ScheduleApplies")) snap.schedHist[d.date] = d.ranges
+  }
+  for (const k of Object.keys(snap.schedHist)) if (new Date(k) < addDays(now, -14)) delete snap.schedHist[k]
+  return { snap, prev }
+}
+
+// ---------------------------------------------------------------- стан для показу
+
+function absRanges(snap, now) {
+  const today = ymd(now), tomorrow = ymd(addDays(now, 1))
+  const list = []
+  if (snap.today && snap.today.date === today) list.push(...snap.today.ranges)
+  if (snap.tomorrow && snap.tomorrow.date === tomorrow) list.push(...snap.tomorrow.ranges.map(r => ({ s: r.s + 1440, e: r.e + 1440, p: r.p })))
+  list.sort((a, b) => a.s - b.s)
+  const out = []
+  for (const r of list) {
+    const l = out[out.length - 1]
+    if (l && r.s <= l.e) { l.e = Math.max(l.e, r.e); l.p = l.p && r.p } else out.push(Object.assign({}, r))
+  }
+  return out
+}
+
+const isEmergency = s => !!s && ((s.today && s.today.status === "EmergencyShutdowns") || !!s.notice)
+
+// «Екстрені: звідки це» — щоб можна було перевірити джерело
+function emergencyCheck(snap, now, oblName) {
+  if (!snap || !snap.fetchedAt) return "Ще немає даних — вибери адресу або канал."
+  const out = []
+  if (isEmergency(snap)) {
+    out.push("⚠ Екстрені — звідки це:")
+    let why = snap.why || []
+    if (!why.length) why = [snap.notice ? "Канал СвітлоБота: " + snap.notice : null,
+      snap.today && snap.today.status === "EmergencyShutdowns" ? "Статус графіка: екстрені відключення" : null].filter(Boolean)
+    why.forEach(w => out.push("• " + w))
+  } else {
+    out.push("✓ Екстрених немає")
+    if (snap.attention) out.push(`📢 ${oblName || "Обленерго"}: ${snap.attention.slice(0, 200)}`)
+  }
+  if (snap.volt) {
+    const st = { low: "низька", high: "висока", ok: "у нормі" }[voltState(snap.volt.v)]
+    out.push(`🔌 Напруга: ${snap.volt.v} V (${st}${snap.volt.u ? ", не підтверджено" : ""}) · з ${fmtTime(new Date(snap.volt.at), now)}`)
+  }
+  if (snap.voltDay) out.push("За добу: " + snap.voltDay)
+  const src = (snap.checked || []).join(", ")
+  out.push(`перевірено ${fmtTime(new Date(snap.fetchedAt), now)}` + (src ? ` (${src})` : ""))
+  return out.join("\n")
+}
+
+function uiState(snap, now) {
+  const nowMin = now.getHours() * 60 + now.getMinutes()
+  const ranges = absRanges(snap, now)
+  const cur = ranges.find(r => nowMin >= r.s && nowMin < r.e)
+  const up = ranges.find(r => r.s > nowMin)
+  const emergency = isEmergency(snap)
+  const hasSched = ranges.length > 0 || (snap.today && snap.today.status === "ScheduleApplies")
+  const live = !!cfg.channel && snap.powerOn != null
+  const kind = live ? (snap.powerOn ? "on" : "off") : hasSched ? (cur ? "off" : "on") : "unknown"
+  const span = r => `${r.s >= 1440 ? "завтра " : ""}${hhmm(r.s)}–${hhmm(r.e)}`
+  const title = kind === "on" ? "Світло є" : kind === "off" ? "Світла немає" : emergency ? "Можливі відключення" : "Невідомо"
+  let sub
+  if (live && snap.since) { const s = new Date(snap.since); sub = `з ${fmtTime(s, now)} · ${dur((now - s) / 60000)}` }
+  else if (live) sub = ""
+  else if (cur) sub = `за графіком · ще ${dur(cur.e - nowMin)}`
+  else if (up) sub = `за графіком · ще ${dur(up.s - nowMin)}`
+  else if (hasSched) sub = "за графіком · без відключень"
+  else sub = "немає даних про світло"
+  let next
+  const repairUntil = snap.notice && (/до\s*(\d{1,2}:\d{2})/.exec(snap.notice) || [])[1]
+  if (live && kind === "off" && repairUntil) next = `Аварійні роботи · орієнтовно до ${repairUntil}`
+  else if (live && kind === "on" && cur) next = `За графіком відключено до ${hhmm(cur.e)}`
+  else if (live && kind === "on" && up) next = `Відключення: ${span(up)}`
+  else if (live && kind === "off" && cur) next = `За графіком увімкнуть о ${hhmm(cur.e)}`
+  else if (live && kind === "off" && up) next = `Позапланово. Далі: ${span(up)}`
+  else if (!live && cur) next = `Увімкнуть о ${hhmm(cur.e)}`
+  else if (!live && up) next = `Відключення: ${span(up)}`
+  else if (live && snap.tgNext) next = snap.tgNext
+  else if (hasSched) next = "Сьогодні без відключень"
+  else if (emergency) next = "Графік зараз не діє"
+  else next = "Графіка немає"
+  let chip
+  if (snap.notice && /ремонтні роботи/i.test(snap.notice)) chip = "⚠ Аварійні роботи"
+  else if (emergency) chip = "⚠ Екстрені відключення"
+  else if (snap.today && snap.today.status === "WaitingForSchedule") chip = "⏳ Очікуємо графік"
+  else if (hasSched) chip = "✓ Діє графік"
+  else chip = "Немає графіка"
+  const boundary = ranges.flatMap(r => [r.s, r.e]).filter(m => m > nowMin).sort((a, b) => a - b)[0]
+  // таймер: до світла (коли за графіком вимкнено) або до відключення
+  const hard = ranges.filter(r => !r.p)
+  const hcur = hard.find(r => nowMin >= r.s && nowMin < r.e)
+  let countdown = null
+  if (kind === "off" && hcur) countdown = { m: hcur.e - nowMin, label: "до світла" }
+  else if (kind === "on" && !hcur) { const u = hard.find(r => r.s > nowMin); if (u) countdown = { m: u.s - nowMin, label: "до відкл." } }
+  return { kind, live, title, sub, next, emergency, chip, countdown, minsToBoundary: boundary == null ? null : boundary - nowMin }
+}
+
+// ---------------------------------------------------------------- малювання
+
+const THEMES = {
+  dark: { text: "#FFFFFF", sub: ["#FFFFFF", 0.7], muted: ["#FFFFFF", 0.5], faint: ["#FFFFFF", 0.4], green: "#4ADE80", red: "#F87171", amber: "#FBBF24", gray: "#94A3B8", track: ["#FFFFFF", 0.2], card: "#0E141B", dot: "#FFFFFF", bg: { on: "#143524", off: "#3D1616", warn: "#3A2C10", unknown: "#242C38", end: "#0E141B" } },
+  light: { text: "#0F172A", sub: ["#475569", 1], muted: ["#64748B", 1], faint: ["#94A3B8", 1], green: "#16A34A", red: "#DC2626", amber: "#D97706", gray: "#64748B", track: ["#000000", 0.12], card: "#FFFFFF", dot: "#0F172A", bg: { on: "#DCFCE7", off: "#FEE2E2", warn: "#FEF3C7", unknown: "#F1F5F9", end: "#FFFFFF" } },
+}
+const T = () => app.look.light ? THEMES.light : THEMES.dark
+const col = c => Array.isArray(c) ? new Color(c[0], c[1]) : new Color(c)
+const accentOf = ui => { const t = T(); return new Color(ui.kind === "on" ? t.green : ui.kind === "off" ? t.red : ui.emergency ? t.amber : t.gray) }
+
+function slotState(day, i) {
+  if (!day) return 0
+  const mid = i * 30 + 15
+  const r = day.ranges.find(x => mid >= x.s && mid < x.e)
+  if (!r) return day.ranges.length || day.status === "ScheduleApplies" ? 1 : 0
+  return r.p ? 3 : 2
+}
+const slotColor = (st, past) => {
+  const t = T()
+  if (st === 0) return col(t.track)
+  const hex = st === 1 ? t.green : st === 2 ? t.red : t.amber
+  return new Color(hex, past ? 0.35 : 1)
+}
+
+function newDc(w, h) {
+  const dc = new DrawContext()
+  dc.size = new Size(w, h)
+  dc.opaque = false
+  dc.respectScreenScale = true
+  return dc
+}
+
+function ringImage(snap, ui, now, size) {
+  const t = T()
+  const dc = newDc(size, size)
+  const c = size / 2, stroke = size * 0.085, rOut = c - 2, rIn = rOut - stroke
+  const day = snap && snap.today && snap.today.date === ymd(now) ? snap.today : null
+  const nowMin = now.getHours() * 60 + now.getMinutes()
+  const pt = (r, deg) => { const a = (deg - 90) * Math.PI / 180; return new Point(c + r * Math.cos(a), c + r * Math.sin(a)) }
+  for (let i = 0; i < 48; i++) {
+    const a0 = i * 7.5 + 0.9, a1 = (i + 1) * 7.5 - 0.9
+    const pts = []
+    for (let k = 0; k <= 3; k++) pts.push(pt(rOut, a0 + (a1 - a0) * k / 3))
+    for (let k = 3; k >= 0; k--) pts.push(pt(rIn, a0 + (a1 - a0) * k / 3))
+    const p = new Path()
+    p.addLines(pts)
+    p.closeSubpath()
+    const st = slotState(day, i)
+    dc.addPath(p)
+    dc.setFillColor(slotColor(st, (i + 1) * 30 <= nowMin && st !== 0))
+    dc.fillPath()
+  }
+  const acc = accentOf(ui)
+  const ri = rIn - size * 0.05
+  dc.setFillColor(new Color(acc.hex, app.look.light ? 0.1 : 0.14))
+  dc.fillEllipse(new Rect(c - ri, c - ri, ri * 2, ri * 2))
+  dc.setFont(Font.boldSystemFont(size * 0.065))
+  dc.setTextColor(col(t.muted))
+  dc.setTextAlignedCenter()
+  const tr = rIn - size * 0.1
+  for (const [h, lab] of [[0, "0"], [6, "6"], [12, "12"], [18, "18"]]) {
+    const p = pt(tr, h * 15)
+    dc.drawTextInRect(lab, new Rect(p.x - size * 0.08, p.y - size * 0.045, size * 0.16, size * 0.09))
+  }
+  if (app.look.timer && ui.countdown) {
+    const m = ui.countdown.m
+    dc.setFont(Font.boldSystemFont(size * (m >= 600 ? 0.17 : 0.2)))
+    dc.setTextColor(new Color(t.text))
+    dc.drawTextInRect(m >= 60 ? `${Math.floor(m / 60)}:${pad2(m % 60)}` : `${m}хв`, new Rect(0, c - size * 0.17, size, size * 0.26))
+    dc.setFont(Font.boldSystemFont(size * 0.07))
+    dc.setTextColor(acc)
+    dc.drawTextInRect(ui.countdown.label, new Rect(0, c + size * 0.09, size, size * 0.1))
+  } else {
+    dc.setFont(Font.systemFont(size * 0.24))
+    const emoji = ui.kind === "on" ? "💡" : ui.kind === "off" ? "🕯️" : "⚡"
+    dc.drawTextInRect(emoji, new Rect(0, c - size * 0.2, size, size * 0.3))
+    if (cfg.group) {
+      dc.setFont(Font.boldSystemFont(size * 0.085))
+      dc.setTextColor(col(t.sub))
+      dc.drawTextInRect(cfg.group, new Rect(0, c + size * 0.1, size, size * 0.12))
+    }
+  }
+  if (snap) {
+    const p = pt(rOut - stroke / 2, nowMin / 4)
+    const rr = stroke * 0.75
+    dc.setFillColor(new Color(t.card))
+    dc.fillEllipse(new Rect(p.x - rr, p.y - rr, rr * 2, rr * 2))
+    dc.setFillColor(new Color(t.dot))
+    dc.fillEllipse(new Rect(p.x - rr * 0.65, p.y - rr * 0.65, rr * 1.3, rr * 1.3))
+  }
+  return dc.getImage()
+}
+
+function barImage(day, w, h, dimBefore) {
+  const dc = newDc(w, h)
+  const cell = w / 48
+  for (let i = 0; i < 48; i++) {
+    const gap = i % 2 ? 2 : 0.8
+    const p = new Path()
+    p.addRoundedRect(new Rect(i * cell + 0.5, 0, cell - gap, h), 1.5, 1.5)
+    dc.addPath(p)
+    const st = slotState(day, i)
+    dc.setFillColor(slotColor(st, dimBefore != null && (i + 1) * 30 <= dimBefore && st !== 0))
+    dc.fillPath()
+  }
+  if (dimBefore != null) {
+    dc.setFillColor(new Color(T().dot))
+    dc.fillRect(new Rect(w * dimBefore / 1440 - 1, 0, 2, h))
+  }
+  return dc.getImage()
+}
+
+const DAY_NAMES = ["Нд", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"]
+
+function weekImage(st, now, w, h) {
+  const t = T()
+  const dc = newDc(w, h)
+  const n = st.length
+  const colW = w / n, barW = colW * 0.56, top = h * 0.16, bottom = h - h * 0.16, full = bottom - top
+  st.forEach((d, i) => {
+    const x0 = i * colW + (colW - barW) / 2
+    const isToday = d.date === ymd(now)
+    const bgp = new Path()
+    bgp.addRoundedRect(new Rect(x0, top, barW, full), 4, 4)
+    dc.addPath(bgp); dc.setFillColor(col(t.track)); dc.fillPath()
+    let on = d.on, off = d.off, unk = d.unk
+    if (!d.live) {
+      const elapsed = isToday ? now.getHours() * 60 + now.getMinutes() : 1440
+      if (d.planned == null) { on = 0; off = 0; unk = elapsed } else { off = d.planned; on = elapsed - d.planned; unk = 0 }
+    }
+    let y = bottom
+    for (const [m, c] of [[off, new Color(t.red)], [on, new Color(t.green)], [unk, new Color(t.gray, 0.4)]]) {
+      if (m <= 0) continue
+      const hh = full * m / 1440
+      const p = new Path()
+      p.addRoundedRect(new Rect(x0, y - hh, barW, hh), 3, 3)
+      dc.addPath(p); dc.setFillColor(c); dc.fillPath()
+      y -= hh
+    }
+    dc.setTextAlignedCenter()
+    if (on + off > 0) {
+      dc.setFont(Font.boldSystemFont(h * 0.1)); dc.setTextColor(col(t.sub))
+      dc.drawTextInRect(`${Math.round(on / 60)}г`, new Rect(x0 - 6, 0, barW + 12, top))
+    }
+    dc.setFont(isToday ? Font.boldSystemFont(h * 0.1) : Font.systemFont(h * 0.1))
+    dc.setTextColor(isToday ? new Color(t.text) : col(t.muted))
+    dc.drawTextInRect(DAY_NAMES[d.d0.getDay()], new Rect(x0 - 6, bottom + 2, barW + 12, h - bottom))
+  })
+  return dc.getImage()
+}
+
+function background(ui) {
+  const t = T()
+  const g = new LinearGradient()
+  const tint = ui.kind === "on" ? t.bg.on : ui.kind === "off" ? t.bg.off : ui.emergency ? t.bg.warn : t.bg.unknown
+  g.colors = [new Color(tint), new Color(t.bg.end)]
+  g.locations = [0, 1]
+  g.startPoint = new Point(0, 0)
+  g.endPoint = new Point(1, 1)
+  return g
+}
+
+function text(stack, s, font, color, lines) {
+  const t = stack.addText(s)
+  t.font = font
+  t.textColor = color
+  t.lineLimit = lines || 1
+  t.minimumScaleFactor = 0.6
+  return t
+}
+
+function chip(stack, ui, size) {
+  const c = stack.addStack()
+  c.setPadding(2, 7, 3, 7)
+  c.cornerRadius = 8
+  c.backgroundColor = ui.emergency ? new Color("#EF4444", 0.25) : app.look.light ? new Color("#000000", 0.08) : new Color("#FFFFFF", 0.1)
+  if (ui.emergency) { c.borderColor = new Color("#F87171", 0.5); c.borderWidth = 1 }
+  text(c, ui.chip, Font.semiboldSystemFont(size), ui.emergency ? new Color(app.look.light ? "#B91C1C" : "#FFD4D4") : col(T().sub))
+}
+
+const compact = s => s.replace("За графіком відключено до", "графік: відкл. до").replace("За графіком увімкнуть о", "увімкнуть о")
+  .replace("Позапланово. Далі:", "далі:").replace("Відключення:", "відкл.").replace("Сьогодні без відключень", "без відключень")
+
+function topBlock(w, snap, ui, now, ringSize, titleSize) {
+  const t = T()
+  const acc = accentOf(ui)
+  const multi = app.profiles.length > 1
+  const row = w.addStack()
+  row.centerAlignContent()
+  const ring = row.addImage(ringImage(snap, ui, now, 300))
+  ring.imageSize = new Size(ringSize, ringSize)
+  row.addSpacer(12)
+  const c = row.addStack()
+  c.layoutVertically()
+  text(c, multi ? `${ui.title} · ${cfg.name}` : ui.title, Font.boldSystemFont(titleSize), new Color(t.text))
+  text(c, [ui.sub, voltLabel(snap)].filter(Boolean).join(" · "), Font.systemFont(12), col(t.sub))
+  c.addSpacer(4)
+  text(c, ui.next, Font.semiboldSystemFont(13), acc)
+  c.addSpacer(6)
+  chip(c, ui, 11)
+  row.addSpacer()
+}
+
+function buildWidget(snap, family) {
+  const now = new Date()
+  const t = T()
+  const w = new ListWidget()
+  if (!cfg.group && !cfg.channel) {
+    w.backgroundGradient = background({ kind: "unknown" })
+    text(w, "⚡ Світло", Font.boldSystemFont(18), new Color(t.text))
+    w.addSpacer(4)
+    text(w, "Відкрий скрипт у Scriptable, щоб вибрати адресу", Font.systemFont(13), col(t.sub), 3)
+    return w
+  }
+  const ui = uiState(snap, now)
+  const acc = accentOf(ui)
+  const icon = ui.kind === "on" ? "💡" : ui.kind === "off" ? "🕯️" : "⚡"
+
+  if (family === "accessoryRectangular") {
+    text(w, `${icon} ${ui.title}`, Font.boldSystemFont(14), Color.white())
+    text(w, ui.countdown ? `${timerText(ui.countdown.m)} ${ui.countdown.label}` : ui.sub, Font.systemFont(12), Color.white())
+    text(w, ui.emergency ? "⚠ Екстрені" : ui.next, Font.systemFont(12), Color.white())
+    return w
+  }
+  if (family === "accessoryInline") {
+    text(w, `${icon} ${ui.title}${ui.countdown ? " · " + timerText(ui.countdown.m) + " " + ui.countdown.label : ""}`, Font.systemFont(12), Color.white())
+    return w
+  }
+  if (family === "accessoryCircular") {
+    const img = w.addImage(ringImage(snap, ui, now, 120))
+    img.centerAlignImage()
+    return w
+  }
+
+  w.backgroundGradient = background(ui)
+  const f = snap.fetchedAt ? new Date(snap.fetchedAt) : null
+  const updated = f ? "⟳ " + fmtTime(f, now) : "⟳"
+
+  if (family === "small") {
+    w.setPadding(12, 12, 10, 12)
+    const top = w.addStack()
+    top.centerAlignContent()
+    const ring = top.addImage(ringImage(snap, ui, now, 180))
+    ring.imageSize = new Size(62, 62)
+    top.addSpacer()
+    w.addSpacer(6)
+    text(w, app.profiles.length > 1 ? `${ui.title} · ${cfg.name}` : ui.title, Font.boldSystemFont(17), new Color(t.text))
+    text(w, ui.countdown ? `${timerText(ui.countdown.m)} ${ui.countdown.label}` : compact(ui.next), Font.semiboldSystemFont(13), acc)
+    // у малому напругу показуємо лише коли вона не в нормі
+    const vs = snap.volt && voltState(snap.volt.v) !== "ok" ? voltLabel(snap) : null
+    text(w, ui.emergency ? ui.chip : [vs, ui.sub].filter(Boolean).join(" · "), Font.systemFont(11), ui.emergency ? new Color(t.amber) : col(t.sub), 2)
+  } else if (family === "large" || family === "extraLarge") {
+    w.setPadding(14, 14, 12, 14)
+    topBlock(w, snap, ui, now, 110, 23)
+    w.addSpacer(12)
+    for (const [label, day, dimBefore] of [
+      ["Сьогодні", snap.today && snap.today.date === ymd(now) ? snap.today : null, now.getHours() * 60 + now.getMinutes()],
+      ["Завтра", snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null, null],
+    ]) {
+      const r = w.addStack()
+      r.centerAlignContent()
+      const l = r.addStack()
+      l.size = new Size(62, 0)
+      text(l, label, Font.semiboldSystemFont(11), col(t.sub))
+      if (day && (day.ranges.length || day.status === "ScheduleApplies")) {
+        const b = r.addImage(barImage(day, 480, 14, dimBefore))
+        b.imageSize = new Size(240, 12)
+      } else text(r, day && day.status === "EmergencyShutdowns" ? "екстрені відключення" : "графік ще не опубліковано", Font.systemFont(11), col(t.faint))
+      r.addSpacer()
+      w.addSpacer(6)
+    }
+    const hist = readJson(cachePath(cfg.id), {})
+    const st = dayStats(snap.events || hist.events, snap.schedHist || hist.schedHist, now, 7, !!cfg.channel)
+    w.addSpacer(6)
+    text(w, weekTitle(st), Font.semiboldSystemFont(12), col(t.muted))
+    w.addSpacer(4)
+    const wi = w.addImage(weekImage(st, now, 600, 200))
+    wi.imageSize = new Size(300, 100)
+    wi.centerAlignImage()
+    w.addSpacer()
+    const b = w.addStack()
+    b.addSpacer()
+    text(b, updated, Font.systemFont(11), col(t.faint))
+  } else {
+    w.setPadding(12, 14, 10, 14)
+    topBlock(w, snap, ui, now, 96, 21)
+    w.addSpacer()
+    const bottom = w.addStack()
+    bottom.centerAlignContent()
+    text(bottom, "Завтра", Font.systemFont(11), col(t.muted))
+    bottom.addSpacer(8)
+    const tm = snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null
+    if (tm && (tm.ranges.length || tm.status === "ScheduleApplies")) {
+      const b = bottom.addImage(barImage(tm, 300, 8, null))
+      b.imageSize = new Size(190, 6)
+    } else {
+      text(bottom, tm && tm.status === "EmergencyShutdowns" ? "екстрені відключення" : "графік ще не опубліковано", Font.systemFont(11), col(t.faint))
+    }
+    bottom.addSpacer()
+    text(bottom, updated, Font.systemFont(11), col(t.faint))
+  }
+
+  // наступне оновлення: частіше при екстрених і перед зміною за графіком
+  let mins = ui.emergency ? 5 : 10
+  if (ui.minsToBoundary != null) mins = Math.min(mins, Math.max(1, ui.minsToBoundary))
+  w.refreshAfterDate = new Date(Date.now() + mins * 60000)
+  return w
+}
+
+// ---------------------------------------------------------------- сповіщення
+
+function notify(title, body, id) {
+  const n = new Notification()
+  n.title = title
+  n.body = body
+  if (id) n.identifier = id
+  n.schedule()
+}
+
+/** Світло зникло/з'явилося, екстрені, графік на завтра/змінено, нагадування перед відключенням. */
+async function notifications(snap, prev) {
+  const now = new Date()
+  const m = snap.marks
+  const first = !m.init
+  const N = app.notify
+  const name = app.profiles.length > 1 ? cfg.name + " · " : ""
+
+  if (cfg.channel && snap.powerOn != null && snap.since) {
+    const key = `${snap.powerOn}|${snap.since}`
+    if (m.power !== key) {
+      const old = m.power
+      m.power = key
+      if (!first && old && N.power && now - new Date(snap.since) < 3 * 3600000) {
+        const oldAt = new Date(old.split("|")[1])
+        const was = oldAt < new Date(snap.since) ? dur((new Date(snap.since) - oldAt) / 60000) : null
+        notify(
+          snap.powerOn ? `🟢 Світло з'явилося о ${fmtTime(new Date(snap.since), now)}` : `🔴 Світло зникло о ${fmtTime(new Date(snap.since), now)}`,
+          name + [was ? (snap.powerOn ? `не було ${was}` : `було ${was}`) : null, uiState(snap, now).next].filter(Boolean).join(" · "),
+          `svitlo-power-${cfg.id}`,
+        )
+      }
+    }
+  }
+
+  // ключ «1|текст каналу»: новий пост (напр. «Аварійні ремонтні роботи») під час екстрених — теж сповіщення
+  const em = isEmergency(snap)
+  const emKey = em ? "1|" + (snap.notice || "") : "0"
+  const oldKey = m.emerg === true ? "1|" : m.emerg === false || m.emerg == null ? "0" : String(m.emerg)
+  if (emKey !== oldKey) {
+    const oldEm = oldKey.startsWith("1")
+    m.emerg = emKey
+    if (em && (!oldEm || snap.notice) && !first && N.emerg) {
+      const repair = /ремонтні роботи/i.test(snap.notice || "")
+      notify(repair ? "⚠ Аварійні ремонтні роботи" : "⚠ Екстрені відключення",
+        name + (snap.notice || snap.attention || "графік зараз не діє"), `svitlo-emerg-${cfg.id}`)
+    }
+  }
+
+  for (const [day, label] of [[snap.today, "сьогодні"], [snap.tomorrow, "завтра"]]) {
+    if (!day || !day.ranges.length) continue
+    // джерело в ключі: графік з іншого джерела (Yasno не відповів → ДТЕК) — не «зміна графіка»
+    const sig = `${day.source}|` + day.ranges.map(r => `${r.s}-${r.e}${r.p ? "?" : ""}`).join(",")
+    const k = "sched_" + day.date
+    if (m[k] === sig) continue
+    const old = m[k]
+    m[k] = sig
+    if (first || !N.sched) continue
+    const sameSource = old && old.includes("|") && old.split("|")[0] === day.source
+    const title = !old && label === "завтра" ? "🗓 Графік на завтра" : sameSource ? `🗓 Графік на ${label} змінено` : null
+    if (title) notify(title, `${name}гр. ${cfg.group}: ` + day.ranges.map(r => `${hhmm(r.s)}–${hhmm(r.e)}`).join(", "), `svitlo-sched-${cfg.id}`)
+  }
+  for (const k of Object.keys(m)) if (k.startsWith("sched_") && new Date(k.slice(6)) < addDays(now, -3)) delete m[k]
+
+  // нагадування: заплановане сповіщення на (початок відключення − N хв); перезаписується щоразу
+  const rid = `svitlo-remind-${cfg.id}`
+  try { await Notification.removePending([rid]) } catch (e) {}
+  if (N.remind && !(cfg.channel && snap.powerOn === false)) {
+    const nowMin = now.getHours() * 60 + now.getMinutes()
+    const r = absRanges(snap, now).find(x => !x.p && x.s > nowMin)
+    if (r) {
+      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, r.s - N.remindMin)
+      if (at > now) {
+        const n = new Notification()
+        n.title = `⚡ Через ${dur(N.remindMin)} відключення`
+        n.body = `${name}${hhmm(r.s)}–${hhmm(r.e)} · заряди телефон і павербанк`
+        n.identifier = rid
+        n.setTriggerDate(at)
+        n.schedule()
+      }
+    }
+  }
+  m.init = true
+}
+
+// ---------------------------------------------------------------- самооновлення
+
+async function selfUpdate() {
+  if (!UPDATE_BASE) return null
+  try {
+    const v = await get(`${UPDATE_BASE}/version.json`, true)
+    if (!(v && v.ios > VERSION)) return null
+    const code = await get(`${UPDATE_BASE}/svitlo.js`)
+    if (!code.includes("const VERSION =")) return null
+    const fmi = module.filename.includes("Mobile Documents") ? FileManager.iCloud() : FileManager.local()
+    fmi.writeString(module.filename, code)
+    return v.ios
+  } catch (e) {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------- налаштування (в застосунку)
+
+async function ask(title, message, placeholder, value) {
+  const a = new Alert()
+  a.title = title
+  if (message) a.message = message
+  a.addTextField(placeholder || "", value || "")
+  a.addAction("OK")
+  a.addCancelAction("Скасувати")
+  return (await a.presentAlert()) === -1 ? null : a.textFieldValue(0).trim()
+}
+
+async function choose(title, items, message) {
+  const a = new Alert()
+  a.title = title
+  if (message) a.message = message
+  items.forEach(i => a.addAction(i))
+  a.addCancelAction("Скасувати")
+  const i = await a.presentSheet()
+  return i === -1 ? null : i
+}
+
+async function info(msg) {
+  const a = new Alert()
+  a.message = msg
+  a.addAction("OK")
+  await a.presentAlert()
+}
+
+const YA = "https://app.yasno.ua/api/blackout-service/public/shutdowns/addresses/v2"
+
+// Розумний пошук: Yasno шукає точний шматок своєї назви («бул. Шевченка Тараса»), тому «Тараса Шевченка»,
+// «проспект Оболонський», «Шевченко», «Мар'яненка», «Быкова» без допомоги не знаходяться.
+const SS = (() => {
+  const TYPE = new Set(["вул", "вулиця", "вулица", "улица", "ул", "просп", "проспект", "пр", "пр-т", "прт", "бул", "бульв", "бульвар",
+    "пров", "провулок", "переулок", "пер", "пл", "площа", "площадь", "наб", "набережна", "набережная", "шосе", "шоссе", "узвіз",
+    "спуск", "туп", "тупик", "майдан", "алея", "аллея", "проїзд", "проезд", "м", "місто", "город", "с", "село", "смт", "селище", "посёлок"])
+  const HINT = { просп: "просп", проспект: "просп", пр: "просп", "пр-т": "просп", прт: "просп", бул: "бул", бульв: "бул", бульвар: "бул",
+    пров: "пров", провулок: "пров", переулок: "пров", пер: "пров", вул: "вул", вулиця: "вул", улица: "вул", ул: "вул", пл: "пл", площа: "пл", площадь: "пл" }
+  const norm = s => s.toLowerCase().replace(/['ʼ`´]/g, "’").replace(/ы/g, "и").replace(/э/g, "е").replace(/ё/g, "е").replace(/ъ/g, "’")
+  const tokens = q => norm(q).split(/[\s,.()]+/).filter(Boolean)
+  const words = q => tokens(q).filter(t => !TYPE.has(t) && /\p{L}/u.test(t))
+  const hint = q => { for (const t of tokens(q)) if (HINT[t]) return HINT[t]; return null }
+  const stem = w => w.length >= 6 ? w.slice(0, -2) : w.length >= 4 ? w.slice(0, -1) : w
+  const ua = s => s.replace(/([аеиоуяюєії])и/g, "$1ї").replace(/и/g, "і")
+  function candidates(q) {
+    const ws = words(q).sort((a, b) => b.length - a.length)
+    if (!ws.length) return []
+    const out = ws.slice(0, 2).map(stem)
+    const main = stem(ws[0])
+    out.push(ua(main))
+    if (main.length >= 5) out.push(main.slice(1))
+    return [...new Set(out.filter(c => c.length >= 3))]
+  }
+  function score(q, name) {
+    const n = norm(name)
+    const s = words(q).map(stem).filter(w => n.includes(w) || n.includes(ua(w)) || (w.length >= 5 && n.includes(w.slice(1)))).length * 2
+    const h = hint(q)
+    return s + (h && n.includes(h) ? 1 : 0)
+  }
+  function depth(q, name) {
+    const n = norm(name)
+    return words(q).reduce((acc, w) => acc + Math.max(...[w, ua(w)].map(v => { for (let k = v.length; k >= 1; k--) if (n.includes(v.slice(0, k))) return k; return 0 })), 0)
+  }
+  async function search(q, fetch) {
+    const ws = words(q)
+    if (!ws.length) return []
+    const all = new Map()
+    let ok = false, err = null
+    const cs = candidates(q)
+    for (let i = 0; i < cs.length; i++) {
+      try { for (const it of await fetch(cs[i])) if (!all.has(it.id)) all.set(it.id, it); ok = true } catch (e) { err = e }
+      const best = Math.max(0, ...[...all.values()].map(it => Math.floor(score(q, it.value) / 2)))
+      if (i >= Math.min(ws.length, 2) - 1 && best >= ws.length) break
+    }
+    if (!ok && err) throw err
+    const ranked = [...all.values()].sort((a, b) =>
+      score(q, b.value) - score(q, a.value) || depth(q, b.value) - depth(q, a.value) || a.value.length - b.value.length)
+    if (!ranked.length) return []
+    const top = Math.floor(score(q, ranked[0].value) / 2)
+    return top >= ws.length ? ranked.filter(it => Math.floor(score(q, it.value) / 2) >= ws.length) : ranked
+  }
+  return { search, candidates }
+})()
+
+// Будинки: Yasno віддає не більше 20 на запит і шукає за підрядком номера — збираємо повний список кількома запитами.
+const HS = (() => {
+  const CAP = 20
+  const num = s => { const m = /^\D*(\d+)/.exec(s); return m ? +m[1] : 1e9 }
+  const natural = (a, b) => num(a.value) - num(b.value) || a.value.length - b.value.length || a.value.localeCompare(b.value)
+  const norm = s => s.toLowerCase().replace(/ /g, "").replace(/a/g, "а").replace(/b/g, "б")
+  function rank(q, items) {
+    const t = norm(q)
+    const uniq = [...new Map(items.map(i => [i.id, i])).values()]
+    if (!t) return uniq.sort(natural)
+    const group = it => {
+      const n = norm(it.value)
+      if (n === t) return 0
+      if (n.startsWith(t) && (n.length === t.length || !/\d/.test(n[t.length]))) return 1
+      if (n.startsWith(t)) return 2
+      if (n.includes(t)) return 3
+      return 4
+    }
+    return uniq.filter(i => group(i) < 4).sort((a, b) => group(a) - group(b) || natural(a, b))
+  }
+  async function all(fetch) {
+    const first = await fetch("")
+    if (first.length < CAP) return first.sort(natural)
+    const map = new Map(first.map(i => [i.id, i]))
+    for (let d = 1; d <= 9; d++) { try { for (const i of await fetch(String(d))) if (!map.has(i.id)) map.set(i.id, i) } catch (e) {} }
+    return [...map.values()].sort(natural)
+  }
+  async function search(q, known, fetch) {
+    const t = q.trim()
+    if (!t) return known
+    let extra = []
+    try { extra = await fetch(t) } catch (e) {}
+    return rank(t, [...known, ...extra])
+  }
+  return { all, search }
+})()
+
+async function pickAddress() {
+  const i = await choose(`Де «${cfg.name}»?`, REGIONS.map(r => r.yasno ? `${r.title} · пошук за адресою` : r.title))
+  if (i == null) return
+  const reg = REGIONS[i]
+  cfg.regionKey = reg.key
+  cfg.address = ""
+  if (reg.yasno) {
+    cfg.region = reg.yasno
+    let dso = reg.dso
+    let cityId = null, cityName = null
+    if (reg.key === "dnipro") {
+      const d = await choose("Оператор мережі", ["ДнЕМ (більшість адрес)", "ЦЕК"])
+      if (d == null) return
+      dso = d === 0 ? 301 : 303
+      const q = await ask("Населений пункт", null, "напр. Дніпро")
+      if (!q) return
+      if (!SS.candidates(q).length) return info("Введи хоча б 3 літери назви")
+      const cities = await SS.search(q, c => get(`${YA}/cities?regionId=${reg.yasno}&dsoId=${dso}&query=${encodeURIComponent(c)}`, true))
+      if (!cities.length) return info(`Не знайдено «${q}». Спробуй коротше або українською`)
+      const ci = await choose("Населений пункт", cities.slice(0, 40).map(c => c.value))
+      if (ci == null) return
+      cityId = cities[ci].id; cityName = cities[ci].value
+    }
+    cfg.dso = dso
+    const sq = await ask("Вулиця", null, "напр. Шевченка, Бикова, Оболонський")
+    if (!sq) return
+    if (!SS.candidates(sq).length) return info("Введи хоча б 3 літери назви вулиці")
+    const city = cityId ? `&cityId=${cityId}` : ""
+    const streets = await SS.search(sq, c => get(`${YA}/streets?regionId=${reg.yasno}${city}&dsoId=${dso}&query=${encodeURIComponent(c)}`, true))
+    if (!streets.length) return info(`Не знайдено «${sq}». Спробуй лише прізвище чи головне слово, українською (напр. «Бикова»)`)
+    const si = await choose("Вулиця", streets.slice(0, 40).map(s => s.value))
+    if (si == null) return
+    const hFetch = q => get(`${YA}/houses?regionId=${reg.yasno}${city}&streetId=${streets[si].id}&dsoId=${dso}&query=${encodeURIComponent(q)}`, true)
+    const hq = await ask("Номер будинку", `${streets[si].value}\nПорожньо — показати всі будинки.`, "напр. 21", "")
+    if (hq == null) return
+    const known = await HS.all(hFetch)
+    const houses = await HS.search(hq, known, hFetch)
+    if (!houses.length) return info(hq ? `Номера «${hq}» немає. Перевір номер або спробуй без літери/корпусу` : "Будинків не знайдено")
+    // точний збіг — без зайвого списку
+    const exact = hq && houses[0].value.toLowerCase().replace(/ /g, "") === hq.toLowerCase().replace(/ /g, "")
+    const hi = exact ? 0 : await choose(`Будинок (${houses.length})`, houses.slice(0, 120).map(h => h.value))
+    if (hi == null) return
+    const g = await get(`${YA}/group?regionId=${reg.yasno}${city}&streetId=${streets[si].id}&houseId=${houses[hi].id}&dsoId=${dso}`, true)
+    cfg.group = `${g.group}.${g.subgroup}`
+    cfg.address = [cityName, `${streets[si].value}, ${houses[hi].value}`].filter(Boolean).join(", ")
+    saveCfg()
+    return info(`Твоя група: ${cfg.group}`)
+  }
+  if (reg.key === "other") {
+    saveCfg()
+    const o = await choose("Інша область",
+      ["Відкрити карту СвітлоБота", "Вставити канал"],
+      "Тут усе береться з каналу СвітлоБота: чи є світло, наступне відключення, графік. Знайди свій будинок на карті й скопіюй посилання на його Telegram-канал.")
+    if (o === 0) Safari.open("https://svitlobot.in.ua/map")
+    if (o === 1) await setChannel()
+    return
+  }
+  saveCfg()
+  const o = await choose(reg.title, ["Ввести групу", "Відкрити сайт обленерго"],
+    "Пошуку за адресою тут немає. Дізнайся свою чергу на сайті обленерго (або встав канал СвітлоБота — група визначиться сама).")
+  if (o === 0) await setGroup()
+  if (o === 1) Safari.open(reg.lookup)
+}
+
+async function setGroup() {
+  const g = await ask("Група (черга)", null, "напр. 1.1", cfg.group)
+  if (g == null) return
+  cfg.group = g.replace(",", ".")
+  if (!cfg.regionKey) {
+    const i = await choose("Область", REGIONS.map(r => r.title))
+    if (i != null) { cfg.regionKey = REGIONS[i].key; if (REGIONS[i].yasno) { cfg.region = REGIONS[i].yasno; cfg.dso = REGIONS[i].dso } }
+  }
+  saveCfg()
+}
+
+async function setChannel() {
+  const c = await ask("Канал СвітлоБота", "Посилання на Telegram-канал будинку з карти svitlobot.in.ua/map. Порожньо — без каналу.", "t.me/svitlobot_…", cfg.channel)
+  if (c == null) return
+  cfg.channel = c.replace(/^https?:\/\//, "").replace(/^t\.me\/(s\/)?/, "").replace(/^@/, "").replace(/\/$/, "")
+  cfg.channelTitle = ""
+  saveCfg()
+  const p = readJson(cachePath(cfg.id), {})
+  delete p.backfilled; p.events = []; p.powerOn = null; p.since = null
+  if (p.marks) delete p.marks.power // новий канал — без сповіщення про його останню подію
+  writeJson(cachePath(cfg.id), p)
+}
+
+async function profilesMenu() {
+  const items = app.profiles.map(p => (p.id === cfg.id ? "✓ " : "") + p.name)
+  items.push("＋ Додати адресу", `✏ Перейменувати «${cfg.name}»`)
+  if (cfg.id !== 0) items.push(`🗑 Видалити «${cfg.name}»`)
+  const i = await choose("Адреси", items, "Щоб віджет показував певну адресу: довге натискання на віджет → Редагувати → Parameter → назва адреси.")
+  if (i == null) return
+  if (i < app.profiles.length) { cfg = app.profiles[i]; app.current = cfg.id; saveApp(); return }
+  const k = i - app.profiles.length
+  if (k === 0) {
+    const name = await ask("Нова адреса", null, "напр. Батьки, Робота")
+    if (!name) return
+    const id = Math.max(...app.profiles.map(p => p.id)) + 1
+    cfg = Object.assign({ id, name }, PROFILE_DEFAULTS)
+    app.profiles.push(cfg); app.current = id; saveApp()
+    await pickAddress()
+  } else if (k === 1) {
+    const name = await ask("Назва адреси", null, "напр. Дім", cfg.name)
+    if (name) { cfg.name = name; saveApp() }
+  } else if (k === 2) {
+    app.profiles = app.profiles.filter(p => p.id !== cfg.id)
+    cfg = app.profiles[0]; app.current = cfg.id; saveApp()
+  }
+}
+
+async function notifyMenu() {
+  while (true) {
+    const N = app.notify
+    const on = v => v ? "✓" : "✗"
+    const i = await choose("Сповіщення", [
+      `${on(N.power)} Світло зникло / з'явилося`,
+      `${on(N.remind)} Нагадування перед відключенням`,
+      `Нагадувати за ${N.remindMin} хв`,
+      `${on(N.sched)} Графік на завтра і зміни`,
+      `${on(N.emerg)} Екстрені відключення`,
+    ], "iPhone оновлює віджет раз на кілька хвилин, тому «світло зникло» може прийти із затримкою. Нагадування перед відключенням приходять точно вчасно.")
+    if (i == null) return
+    if (i === 0) N.power = !N.power
+    if (i === 1) N.remind = !N.remind
+    if (i === 2) { const o = [10, 15, 30, 60]; const j = await choose("Нагадати за…", o.map(x => `${x} хв`)); if (j != null) N.remindMin = o[j] }
+    if (i === 3) N.sched = !N.sched
+    if (i === 4) N.emerg = !N.emerg
+    saveApp()
+  }
+}
+
+async function lookMenu() {
+  while (true) {
+    const i = await choose("Вигляд віджета", [
+      app.look.light ? "☀ Світла тема → темна" : "🌙 Темна тема → світла",
+      `${app.look.timer ? "✓" : "✗"} Таймер до зміни в центрі кола`,
+    ])
+    if (i == null) return
+    if (i === 0) app.look.light = !app.look.light
+    if (i === 1) app.look.timer = !app.look.timer
+    saveApp()
+  }
+}
+
+async function showStats() {
+  const now = new Date()
+  const c = readJson(cachePath(cfg.id), {})
+  const st = dayStats(c.events, c.schedHist, now, 7, !!cfg.channel)
+  const lines = st.map(d => {
+    const name = DAY_NAMES[d.d0.getDay()]
+    if (d.live) return `${name}: світло ${dur(d.on)}, без світла ${dur(d.off)}` + (d.unk > 60 ? ` (невідомо ${dur(d.unk)})` : "")
+    return `${name}: за графіком без світла ${d.planned == null ? "—" : dur(d.planned)}`
+  })
+  await info(`${weekTitle(st)}\n\n${lines.join("\n")}`)
+}
+
+// ---------------------------------------------------------------- поділитися і нюанси
+
+const PAGE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__") ? `https://github.com/${UPDATE_REPO}` : null
+
+function shareAndroid() {
+  return "⚡ Світло — віджет відключень світла (Android)\n\n" +
+    (UPDATE_BASE ? `1. Завантаж і встанови APK: ${UPDATE_BASE}/SvitloWidget.apk\n` : "1. Попроси в мене APK і встанови.\n") +
+    "Android попередить — це нормально для застосунків не з Play Маркету:\n" +
+    "• якщо Chrome не дає скачати: ⋮ → «Завантаження» → «Все одно завантажити» (або інший браузер);\n" +
+    "• Play Захист: «Детальніше» → «Все одно встановити» (вимикати його не треба).\n" +
+    "2. Відкрий → «Вибрати область і адресу».\n3. «Додати віджет на екран».\n" +
+    "4. Для миттєвих оновлень — «Увімкнути миттєві оновлення». Якщо пише «Обмежене налаштування»: Налаштування → Застосунки → Світло віджет → ⋮ → «Дозволити обмежені налаштування».\n" +
+    "5. На vivo/Xiaomi/Samsung дозволь автозапуск і роботу у фоні.\n\nНові версії приходять самі." +
+    (PAGE ? `\nЧому Android сварится і все докладно: ${PAGE}` : "")
+}
+
+function shareIphone() {
+  const inst = UPDATE_BASE
+    ? `const c=await new Request("${UPDATE_BASE}/svitlo.js").loadString()\n` +
+      `const f=module.filename.includes("Mobile Documents")?FileManager.iCloud():FileManager.local()\n` +
+      `f.writeString(module.filename.replace(/[^/]+$/,"Світло.js"),c)\n` +
+      `const a=new Alert();a.message="Готово! Відкрий скрипт «Світло»";a.addAction("OK");await a.presentAlert()`
+    : null
+  return "⚡ Світло — віджет відключень світла для iPhone\n\n" +
+    "Apple не дозволяє ставити застосунки не з App Store, тому віджет працює через безкоштовний застосунок Scriptable.\n\n" +
+    "1. Встанови Scriptable: https://apps.apple.com/app/scriptable/id1405459188\n" +
+    (inst
+      ? `2. Відкрий Scriptable → «＋» (новий скрипт), встав код нижче і натисни ▶:\n\n${inst}\n\n3. З'явиться скрипт «Світло» — запусти його і вибери адресу (той скрипт-установлювач можна видалити).\n`
+      : "2. Попроси в мене текст скрипта, встав у новий скрипт Scriptable («＋») і назви «Світло».\n3. Запусти ▶ і вибери адресу.\n") +
+    "4. Довге натискання на робочий стіл → «＋» → Scriptable → віджет → натисни на нього → Script: «Світло».\n" +
+    "5. Дозволь сповіщення: Налаштування → Сповіщення → Scriptable.\n\n" +
+    "Нюанси: iPhone сам вирішує, коли оновлювати віджет (зазвичай раз на 5–15 хв), тож миттєвих оновлень, як на Android, немає. Нагадування перед відключенням приходять вчасно. Скрипт оновлюється сам." +
+    (PAGE ? `\nДокладно: ${PAGE}` : "")
+}
+
+function shareGroup() {
+  return "⚡ Світло — віджет відключень світла\n" +
+    "Чи є світло, графік вашої черги, екстрені відключення, нагадування перед відключенням.\n\n" +
+    (UPDATE_BASE ? `🤖 Android: ${UPDATE_BASE}/SvitloWidget.apk → «Вибрати область і адресу» → «Додати віджет».\n` : "🤖 Android: попроси APK → «Вибрати область і адресу» → «Додати віджет».\n") +
+    "Chrome чи Play Захист сваряться, бо застосунок не з Маркету — «Детальніше» → «Все одно встановити».\n\n" +
+    (PAGE ? `🍏 iPhone (через Scriptable): ${PAGE}#-iphone\n❓ Нюанси й питання: ${PAGE}` : "🍏 iPhone — через безкоштовний Scriptable, пиши мені.")
+}
+
+async function shareMenu() {
+  const opts = ["🤖 Другу з Android", "🍏 Другу з iPhone", "👥 Пост у групу (Android + iPhone)"]
+  if (PAGE) opts.push("🔗 Лише посилання")
+  const i = await choose("Кому надіслати?", opts)
+  if (i == null) return
+  const text = i === 0 ? shareAndroid() : i === 1 ? shareIphone() : i === 2 ? shareGroup()
+    : `⚡ Світло — віджет відключень світла для Android та iPhone: ${PAGE}`
+  await ShareSheet.present([text])
+}
+
+const IOS_FAQ = [
+  "⏱ Чому віджет оновлюється не миттєво?",
+  "iOS сама вирішує, коли оновлювати віджети, щоб берегти батарею — зазвичай раз на 5–15 хв, інколи рідше. Скрипт просить частіше перед зміною за графіком і під час екстрених, але останнє слово за iOS. Відкрий Scriptable або тапни по віджету — оновиться одразу.",
+  "",
+  "🔔 Сповіщення не приходять",
+  "Налаштування → Сповіщення → Scriptable → дозволити. «Світло зникло/з'явилося» приходить, коли віджет оновився, тобто може запізнюватися; нагадування перед відключенням плануються заздалегідь і приходять вчасно.",
+  "",
+  "🍏 Чому не окремий застосунок?",
+  "Apple дозволяє ставити застосунки лише з App Store. Scriptable — безкоштовний застосунок з App Store, який запускає наш скрипт і малює віджет.",
+  "",
+  "🏠 Кілька адрес",
+  "«Адреси» → «Додати адресу». Потім довге натискання на віджет → «Редагувати віджет» → Parameter: назва адреси (напр. «Батьки»).",
+  "",
+  "📶 Звідки дані",
+  "Telegram-канал СвітлоБота (t.me), Yasno, ДТЕК (відкритий архів outage-data-ua на GitHub), Львівобленерго. Жодних акаунтів і збору даних: усе зберігається в Scriptable на телефоні.",
+  "",
+  "❔ «Невідомо» або «Можливі відключення»",
+  "Немає каналу СвітлоБота, а графік зараз не діє. Додай канал свого будинку з карти svitlobot.in.ua/map.",
+].join("\n")
+
+async function menu() {
+  const upd = await selfUpdate()
+  if (upd) await info(`Скрипт оновлено до версії ${upd}. Запусти його ще раз.`)
+  while (true) {
+    const reg = regionByKey(cfg.regionKey)
+    const msg = [
+      `📍 ${cfg.name}: ` + (cfg.address || (reg ? reg.title : "адресу не вибрано")),
+      cfg.group ? `Група ${cfg.group}` : null,
+      cfg.channel ? `Канал: ${cfg.channelTitle || cfg.channel}` : "Без каналу СвітлоБота (світло за графіком)",
+      `Версія ${VERSION}`,
+    ].filter(Boolean).join("\n")
+    const i = await choose("⚡ Світло", [
+      "Показати віджет",
+      "Вибрати область і адресу",
+      "Ввести групу вручну",
+      "Канал СвітлоБота (живий статус)",
+      `Адреси (${app.profiles.length})`,
+      "Статистика за тиждень",
+      "Сповіщення",
+      "Вигляд віджета",
+      "Карта СвітлоБота",
+      "Поділитися з другом (Android / iPhone)",
+      "Нюанси й питання",
+      "⚠ Екстрені й напруга: перевірити зараз",
+    ], msg)
+    if (i == null) return
+    try {
+      if (i === 0) {
+        const { snap, prev } = await refresh()
+        await notifications(snap, prev)
+        writeJson(cachePath(cfg.id), snap)
+        const sz = await choose("Розмір", ["Малий", "Середній", "Великий"])
+        if (sz === 0) await buildWidget(snap, "small").presentSmall()
+        if (sz === 1) await buildWidget(snap, "medium").presentMedium()
+        if (sz === 2) await buildWidget(snap, "large").presentLarge()
+      }
+      if (i === 1) await pickAddress()
+      if (i === 2) await setGroup()
+      if (i === 3) await setChannel()
+      if (i === 4) await profilesMenu()
+      if (i === 5) await showStats()
+      if (i === 6) await notifyMenu()
+      if (i === 7) await lookMenu()
+      if (i === 8) Safari.open("https://svitlobot.in.ua/map")
+      if (i === 9) await shareMenu()
+      if (i === 10) await info(IOS_FAQ)
+      if (i === 11) {
+        const { snap, prev } = await refresh()
+        await notifications(snap, prev)
+        writeJson(cachePath(cfg.id), snap)
+        await info(emergencyCheck(snap, new Date(), reg && reg.dtek ? "ДТЕК" : null))
+      }
+    } catch (e) {
+      await info("Помилка: " + e)
+    }
+  }
+}
+
+// ---------------------------------------------------------------- запуск
+
+if (config.runsInWidget) {
+  cfg = profileFromParam(args.widgetParameter) || cfg
+  const { snap, prev } = await refresh()
+  try { await notifications(snap, prev) } catch (e) {}
+  if (Date.now() - (snap.lastUpdateCheck || 0) > 12 * 3600000) {
+    snap.lastUpdateCheck = Date.now()
+    await selfUpdate()
+  }
+  writeJson(cachePath(cfg.id), snap)
+  Script.setWidget(buildWidget(snap, config.widgetFamily))
+} else {
+  await menu()
+}
+Script.complete()

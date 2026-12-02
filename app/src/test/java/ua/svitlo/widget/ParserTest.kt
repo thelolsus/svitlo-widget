@@ -1,0 +1,516 @@
+package ua.svitlo.widget
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZonedDateTime
+
+class ParserTest {
+    private fun res(name: String) = javaClass.classLoader!!.getResource(name)!!.readText(Charsets.UTF_8)
+
+    private val msgs by lazy { Parser.parseTelegram(res("tg.html")) }
+
+    private fun k(h: Int, m: Int = 0, d: Int = 2) = ZonedDateTime.of(2026, 12, d, h, m, 0, 0, KYIV)
+    private fun tg(t: ZonedDateTime, s: String) = Parser.TgMsg(t, s)
+
+    @Test
+    fun noticeRepairWorks() {
+        val repair = tg(k(7, 34), "🚨 м. Київ, бул. Бикова Леоніда, 4 · черга 1.1 · Аварійні ремонтні роботи · з 07:34 · орієнтовно до 11:34")
+        assertEquals("Аварійні ремонтні роботи · з 07:34 · орієнтовно до 11:34", Parser.tgNotice(listOf(repair), k(8)))
+        // бот дописав «неактуально» — все
+        val done = repair.copy(text = repair.text + "\n❎ неактуально з 08:05")
+        assertNull(Parser.tgNotice(listOf(done), k(8, 10)))
+        // не дописав, але «орієнтовно до 11:34» + 3 год минуло
+        assertNull(Parser.tgNotice(listOf(repair), k(15)))
+        // на віджеті — коли увімкнуть
+        val snap = Snapshot(false, k(7, 34), "Очікуємо за розкладом о 15:30", null, null,
+            Parser.tgNotice(listOf(repair), k(8)), k(8), emptyList())
+        val st = Texts.state(snap, k(8), true)
+        assertEquals("Аварійні роботи · орієнтовно до 11:34", st.next)
+        assertTrue(Texts.isEmergency(snap))
+    }
+
+    @Test
+    fun noticeDtekAnnouncementAndEnd() {
+        val ann = tg(k(22, 11, 1), "📢 ДТЕК повідомляє · Київ:\n\nЧерез атаку на енергообʼєкти в столиці зафіксовано аварійні відключення світла, через це стабілізаційні графіки не діють.\n\nЕнергетики вже працюють.\n\n🔄 оновлено: 22:11")
+        val sched = tg(k(1, 10), "🗓️Графік відключень, 1.1 група\n0:00 - 5:00\n7:30 - 15:30")
+        val n = Parser.tgNotice(listOf(ann, sched), k(6))
+        assertEquals("Через атаку на енергообʼєкти в столиці зафіксовано аварійні відключення світла, через це стабілізаційні графіки не діють.", n)
+        val end = tg(k(7, 38), "✅ ДТЕК повідомляє · Київ\nОголошення про екстрені відключення знято о 07:33.")
+        assertNull(Parser.tgNotice(listOf(ann, sched, end), k(7, 40)))
+        // звичайне 📢 без екстрених — не екстрені
+        assertNull(Parser.tgNotice(listOf(tg(k(9), "📢 ДТЕК повідомляє · Київ:\nДіють стабілізаційні відключення. Розумно споживайте, щоб уникнути аварійних відключень.")), k(10)))
+    }
+
+    @Test
+    fun noticeLiveChannel() {
+        // Реальна сторінка 02.12: 📢 (неактуально з 07:33), ✅ знято, 🚨 Аварійні ремонтні роботи (неактуально з 08:05)
+        val live = Parser.parseTelegram(res("tg_emerg.html"))
+        assertNull(Parser.tgNotice(live, k(9)))
+        // а якби бот ще не дописав «неактуально» — о 08:00 були б аварійні роботи (пост 07:50)
+        val raw = live.map { it.copy(text = it.text.lines().filterNot { l -> l.contains("неактуально") }.joinToString("\n")) }
+            .filter { it.time.isBefore(k(8)) }
+        assertEquals("Аварійні ремонтні роботи · з 07:34 · орієнтовно до 11:34", Parser.tgNotice(raw, k(8)))
+        // а о 05:00 — ще нічні екстрені з 📢 ДТЕК (графік о 01:10 їх не скасовує)
+        val night = raw.filter { it.time.isBefore(k(5)) }
+        assertTrue(Parser.tgNotice(night, k(5))!!.contains("графіки не діють"))
+    }
+
+    @Test
+    fun groupChannelFormats() {
+        // t.me/s/svitlobot_group2pk (Бучанський р-н, черга 4.1) на 02.12 ~10:00
+        val g = Parser.parseTelegram(res("tg_group.html"))
+        assertEquals("4.1", Parser.tgGroup(g))
+        assertEquals(RegionDef.KYIV_REGION, RegionDef.guess(g.joinToString("\n") { it.text }))
+        // на першій сторінці самі новини — подій «Світло зникло/з'явилося» немає
+        assertNull(Parser.lastPowerEvent(g))
+        // але бот живий: щодня «Звіт за добу … Напруга: мін 217 / сер 226 / макс 232 V» — світло є
+        assertEquals(k(9, 0), Parser.lastHeartbeat(g)?.withSecond(0)?.withNano(0)?.withMinute(0))
+        // графік на 02.12: останній пост «Розклад: 🔖 на сьогодні, 02.12.2026: 🪫 …» (🔋 — це коли світло є)
+        val s = Parser.tgSchedules(g)
+        assertEquals(listOf(Range(0, 180), Range(390, 600), Range(1110, 1320)), s[LocalDate.of(2026, 12, 2)]!!.ranges)
+        // «Графік відключень на понеділок, 30 листопада … на вівторок, 1 грудня» — два дні в одному пості
+        assertTrue(s.containsKey(LocalDate.of(2026, 11, 30)))
+        assertTrue(s.containsKey(LocalDate.of(2026, 12, 1)))
+        // екстрені: «❗️ У КИЄВІ … ДІЮТЬ АВАРІЙНІ ВІДКЛЮЧЕННЯ» о 08:23
+        val n = Parser.tgNotice(g, k(10))
+        assertTrue("$n", n != null && n.contains("АВАРІЙНІ"))
+        // ⚠️ формат і ✅ кінець
+        val warn = tg(k(8, 23), "⚠️Екстрені відключення у Бучанському районі з 08:23\nСвітла може не бути поза графіком.\n\nГрафік відключень на середу, 2 грудня")
+        assertEquals("Екстрені відключення у Бучанському районі з 08:23", Parser.tgNotice(listOf(warn), k(9)))
+        val ok = tg(k(11, 50), "✅Екстрені відключення скасовано\nДТЕК скасував їх на Київщині о 11:50. Діяли з 08:23.\n\nЗнову діє графік.")
+        assertNull(Parser.tgNotice(listOf(warn, ok), k(12)))
+        // «Змінився графік … Стало:» — береться саме «Стало»
+        val ch = tg(k(23, 44, 1), "Змінився графік на середу, 2 грудня\n\n🔴Група 4.1: без світла на 2 години довше\nДодали: 00:00 - 03:00\nСкасували: 10:00 - 11:00\nСтало: 00:00 - 03:00, 06:00 - 10:00, 18:30 - 22:00")
+        assertEquals(listOf(Range(0, 180), Range(360, 600), Range(1110, 1320)), Parser.tgSchedules(listOf(ch))[LocalDate.of(2026, 12, 2)]!!.ranges)
+    }
+
+    @Test
+    fun dtekAnnouncementByMeaning() {
+        // Київ 02.12 09:41 — так
+        assertEquals(Parser.Em.YES, Parser.classifyEmergency("За наказом НЕК Укренерго введені екстрені відключення електроенергії.\nГрафіки відключень при цьому не діють. Будь ласка, розумно споживайте електроенергію.").state)
+        assertEquals(Parser.Em.YES, Parser.classifyEmergency("Через атаку на енергообʼєкти в столиці зафіксовано аварійні відключення світла, через це стабілізаційні графіки не діють.").state)
+        // порада і звичайні графіки — ні
+        assertEquals(Parser.Em.NO, Parser.classifyEmergency("За наказом НЕК Укренерго 02.12 діють стабілізаційні відключення електроенергії.\nБудь ласка, розумно споживайте електроенергію — це допоможе зменшити навантаження на мережу та уникнути екстрених відключень.").state)
+        // скасовано — ні
+        assertEquals(Parser.Em.NO, Parser.classifyEmergency("Екстрені відключення скасовано. Знову діють графіки стабілізаційних відключень.").state)
+        // Київщина: лише два райони
+        val reg = "За розпорядженням НЕК Укренерго в Бучанському та Вишгородському районах застосовуються екстрені відключення.\nВ інших районах діють графіки стабілізаційних відключень."
+        val p = Parser.classifyEmergency(reg)
+        assertEquals(Parser.Em.PARTIAL, p.state)
+        assertEquals(listOf("Бучанськ", "Вишгородськ"), p.districts)
+        assertEquals(Parser.Em.YES, Parser.classifyEmergency(reg, listOf("Бучанськ")).state)
+        assertEquals(Parser.Em.NO, Parser.classifyEmergency(reg, listOf("Обухівськ")).state)
+        // район з постів каналу-групи («…у Бучанському районі»)
+        val g = Parser.parseTelegram(res("tg_group.html"))
+        assertTrue(Parser.districtsIn(g.joinToString("\n") { it.text }).contains("Бучанськ"))
+    }
+
+    @Test
+    fun voltageFromChannel() {
+        fun v(s: String, at: ZonedDateTime = k(12)) = Parser.lastVoltage(listOf(tg(at, s)))
+        assertEquals(229.1, v("🟢 Станом на 00:03 у нормі: 229.1 V", k(0, 4))!!.v, 0.01)
+        assertEquals(k(0, 3), v("🟢 Станом на 00:03 у нормі: 229.1 V", k(0, 4))!!.at)
+        val up = v("ℹ️ Напруга піднялась 215 → 225 V о 23:13.", k(23, 14))!!
+        assertEquals(225.0, up.v, 0.01)
+        assertEquals(k(23, 13), up.at)
+        val low = v("⚠️ Низька напруга 207 V, з 01:19.", k(1, 20))!!
+        assertEquals(k(1, 19), low.at)
+        assertEquals("low", v("📍 ЛУ/Соборна\n🟠 Низька напруга: 205.3 V\nСтаном на 19:44")!!.state)
+        assertEquals(215.0, v("ℹ️ Напруга в нормі 215 V о 20:23. Низька напруга тривала 40 хв, мінімум 205 V.")!!.v, 0.01)
+        assertTrue(v("⚠️ Різка зміна напруги\n198 → 221 V о 14:01.\nОдне вимірювання, ще не підтверджене.")!!.unconfirmed)
+        assertEquals(218.0, v("ℹ️ Напруга після відновлення: 218 V (у нормі)")!!.v, 0.01)
+        // звіт за добу — не поточна напруга, а підсумок
+        assertNull(v("ℹ️ Звіт за добу 1–2 грудня 2026\nНапруга: мін 217 / сер 226 / макс 232 V\nПоза нормою: не було\n#звіт_за_добу"))
+        val g = Parser.parseTelegram(res("tg_group.html"))
+        assertEquals("мін 217 / сер 226 / макс 232 V · поза нормою: не було", Parser.voltReport(g))
+        // канал без напруги (Бикова 4) — нічого
+        assertNull(Parser.lastVoltage(msgs))
+        assertNull(Parser.voltReport(msgs))
+        // віджет
+        val snap = Snapshot(true, k(9), null, null, null, null, k(12), emptyList(), volt = up)
+        assertEquals("⚡ 225 V", Texts.voltLabel(snap))
+        assertEquals("⚠ 205 V низька", Texts.voltLabel(snap.copy(volt = Parser.Volt(205.3, k(1)))))
+        assertNull(Texts.voltLabel(snap.copy(powerOn = false)))
+        assertEquals(up, Snapshot.fromJson(snap.toJson())!!.volt)
+    }
+
+    @Test
+    fun channelStaleness() {
+        val day = LocalDate.of(2026, 12, 2)
+        val sched = mapOf(day to listOf(Range(0, 180), Range(390, 600), Range(1110, 1320)))
+        // останній пост 27.11 — 5 днів тому: канал мовчить, віримо графіку
+        assertTrue(Parser.channelStale(k(21, 43, 27).withMonth(11), k(10), sched))
+        // пост о 03:05, минуло одне відключення 06:30–10:00 без постів — ще віримо (світло могли й не вимкнути)
+        assertEquals(false, Parser.channelStale(k(3, 5), k(10, 30), sched))
+        // о 23:00 — минуло вже два: 06:30–10:00 і 18:30–22:00 — канал не працює
+        assertTrue(Parser.channelStale(k(3, 5), k(23), sched))
+        // свіжа подія — довіряємо
+        assertEquals(false, Parser.channelStale(k(9), k(10), sched))
+        assertEquals(false, Parser.channelStale(null, k(10), sched))
+    }
+
+    @Test
+    fun emergencyCheckCard() {
+        val snap = Snapshot(true, null, null, null, null, "Аварійні ремонтні роботи · до 11:34", k(8), emptyList(),
+            why = listOf("Канал СвітлоБота, пост о 07:34: Аварійні ремонтні роботи · до 11:34"), checked = listOf("канал", "Yasno", "ДТЕК"))
+        val t = Texts.emergencyCheck(snap, k(8, 5), "ДТЕК")!!
+        assertTrue(t, t.startsWith("⚠ Екстрені — звідки це:\n• Канал СвітлоБота, пост о 07:34"))
+        assertTrue(t, t.contains("перевірено 08:00 (канал, Yasno, ДТЕК)"))
+        val ok = Texts.emergencyCheck(snap.copy(notice = null, why = emptyList()), k(8, 5), "ДТЕК")!!
+        assertTrue(ok, ok.startsWith("✓ Екстрених немає"))
+        // why/checked переживають збереження
+        val back = Snapshot.fromJson(snap.toJson())!!
+        assertEquals(snap.why, back.why)
+        assertEquals(snap.checked, back.checked)
+    }
+
+    @Test
+    fun parsesTelegramPosts() {
+        assertTrue("posts: ${msgs.size}", msgs.size >= 15)
+        assertTrue(msgs.any { it.text.contains("Світло з'явилося") })
+    }
+
+    @Test
+    fun lastPowerEvent() {
+        val ev = Parser.lastPowerEvent(msgs)!!
+        assertEquals(true, ev.on)
+        assertEquals(ZonedDateTime.of(2026, 12, 1, 23, 50, 0, 0, KYIV), ev.at)
+        assertEquals("Наступне планове: 07:30–15:30", ev.next)
+    }
+
+    @Test
+    fun tgSchedule() {
+        val s = Parser.tgSchedule(msgs)!!
+        assertEquals(LocalDate.of(2026, 12, 2), s.date)
+        assertEquals(listOf(Range(0, 300), Range(450, 930), Range(1080, 1440)), s.ranges)
+    }
+
+    @Test
+    fun noticeNotSupersededBySchedule() {
+        // 🚨 о 22:25, графік на завтра прийшов о 01:10 — екстрені тривали (бот публікує графік і під час них)
+        assertEquals(
+            "Екстрені відключення, графік не діє",
+            Parser.tgNotice(msgs, ZonedDateTime.of(2026, 12, 2, 2, 0, 0, 0, KYIV)),
+        )
+        // через добу — вже ні
+        assertNull(Parser.tgNotice(msgs, ZonedDateTime.of(2026, 12, 3, 0, 0, 0, 0, KYIV)))
+        val before = msgs.filter { it.time.isBefore(ZonedDateTime.of(2026, 12, 2, 0, 0, 0, 0, KYIV)) }
+        assertEquals(
+            "Екстрені відключення, графік не діє",
+            Parser.tgNotice(before, ZonedDateTime.of(2026, 12, 1, 23, 0, 0, 0, KYIV)),
+        )
+    }
+
+    @Test
+    fun yasnoEmergency() {
+        val (today, tomorrow) = Parser.parseYasno(res("yasno.json"), "1.1")
+        assertNotNull(today)
+        assertEquals(LocalDate.of(2026, 12, 2), today!!.date)
+        assertEquals("EmergencyShutdowns", today.status)
+        assertTrue(today.ranges.isEmpty())
+        assertEquals(LocalDate.of(2026, 12, 3), tomorrow!!.date)
+    }
+
+    @Test
+    fun yasnoSlotsMinutesAndHours() {
+        val mins = """{"1.1":{"today":{"slots":[{"start":0,"end":300,"type":"Definite"},{"start":300,"end":450,"type":"NotPlanned"},{"start":1080,"end":1440,"type":"Definite"}],"date":"2026-12-02T00:00:00+02:00","status":"ScheduleApplies"}}}"""
+        assertEquals(listOf(Range(0, 300), Range(1080, 1440)), Parser.parseYasno(mins, "1.1").first!!.ranges)
+        val hours = """{"1.1":{"today":{"slots":[{"start":16.5,"end":20,"type":"Definite"}],"date":"2026-12-02T00:00:00+02:00","status":"ScheduleApplies"}}}"""
+        assertEquals(listOf(Range(990, 1200)), Parser.parseYasno(hours, "1.1").first!!.ranges)
+    }
+
+    private val day = LocalDate.of(2026, 12, 2)
+    private val sched = Snapshot(
+        powerOn = true, since = ZonedDateTime.of(2026, 12, 1, 23, 50, 0, 0, KYIV), tgNext = null,
+        today = DaySchedule(day, listOf(Range(0, 300), Range(450, 930), Range(1080, 1440)), "ScheduleApplies", "yasno"),
+        tomorrow = DaySchedule(day.plusDays(1), listOf(Range(0, 120)), "ScheduleApplies", "yasno"),
+        notice = null, fetchedAt = null, errors = emptyList(),
+    )
+    private fun at(h: Int, m: Int = 0) = ZonedDateTime.of(2026, 12, 2, h, m, 0, 0, KYIV)
+
+    @Test
+    fun liveState() {
+        val s = Texts.state(sched, at(6), hasChannel = true)
+        assertEquals(Kind.ON, s.kind)
+        assertTrue(s.live)
+        assertEquals("з 01.12 23:50 · 6 год 10 хв", s.sub)
+        assertEquals("Відключення: 07:30–15:30", s.next)
+        assertEquals("✓ Діє графік", s.scheduleChip)
+        assertEquals("Відключення: 18:00–02:00", Texts.state(sched, at(16), true).next)
+        assertEquals("За графіком увімкнуть о 15:30", Texts.state(sched.copy(powerOn = false), at(9), true).next)
+        assertEquals(sched, Snapshot.fromJson(sched.toJson()))
+    }
+
+    @Test
+    fun scheduleOnlyState() {
+        val noLive = sched.copy(powerOn = null, since = null)
+        val off = Texts.state(noLive, at(9), hasChannel = false)
+        assertEquals(Kind.OFF, off.kind)
+        assertEquals("за графіком · ще 6 год 30 хв", off.sub)
+        assertEquals("Увімкнуть о 15:30", off.next)
+        val on = Texts.state(noLive, at(16), hasChannel = false)
+        assertEquals(Kind.ON, on.kind)
+        assertEquals("за графіком · ще 2 год", on.sub)
+        // канал є в снапшоті, але користувач його прибрав → не live
+        assertEquals(false, Texts.state(sched, at(16), hasChannel = false).live)
+    }
+
+    @Test
+    fun emergencyState() {
+        val em = sched.copy(
+            powerOn = null, since = null,
+            today = DaySchedule(day, emptyList(), "EmergencyShutdowns", "yasno"),
+            tomorrow = null,
+        )
+        val s = Texts.state(em, at(12), hasChannel = false)
+        assertEquals(Kind.UNKNOWN, s.kind)
+        assertTrue(s.emergency)
+        assertEquals("Можливі відключення", s.title)
+        assertEquals("⚠ Екстрені відключення", s.scheduleChip)
+        // З каналом: статус живий, але плашка екстрених лишається
+        val live = Texts.state(em.copy(powerOn = true, since = at(11)), at(12), hasChannel = true)
+        assertEquals(Kind.ON, live.kind)
+        assertTrue(live.emergency)
+    }
+
+    @Test
+    fun yasnoAddressParsing() {
+        val r = Yasno.parseRegions(
+            """[{"hasCities":false,"dsos":[{"id":902,"name":"ТОВ «ДТЕК КИЇВСЬКІ ЕЛЕКТРОМЕРЕЖІ»"}],"id":25,"value":"Київ"},{"hasCities":true,"dsos":[{"id":301,"name":"ДнЕМ"},{"id":303,"name":"ЦЕК"}],"id":3,"value":"Дніпро"}]""",
+        )
+        assertEquals(2, r.size)
+        assertEquals(902, r[0].dsos[0].id)
+        assertTrue(r[1].hasCities)
+        val h = Yasno.parseItems("""[{"id":33,"value":"4"},{"id":34,"value":"4А"}]""")
+        assertEquals(Yasno.Item(34, "4А"), h[1])
+    }
+
+    @Test
+    fun dtekKyiv() {
+        val d = Parser.parseDtek(res("dtek_kyiv.json"), "1.1")
+        assertTrue(d.emergency) // «стабілізаційні графіки не діють»
+        assertTrue(d.attention!!.contains("аварійні"))
+        val today = d.days.single()
+        assertEquals(LocalDate.of(2026, 12, 2), today.date)
+        assertEquals("EmergencyShutdowns", today.status)
+        // те саме, що пост «Графік відключень, 1.1 група» у каналі: 0–5, 7:30–15:30, 18–24
+        assertEquals(listOf(Range(0, 300), Range(450, 930), Range(1080, 1440)), today.ranges)
+    }
+
+    @Test
+    fun dtekEmergencyWording() {
+        assertTrue(Parser.isEmergencyText("через це стабілізаційні графіки не діють"))
+        assertTrue(Parser.isEmergencyText("Екстрені відключення, графік не діє"))
+        // Київська обл.: «...уникнути екстрених відключень» — це не екстрені
+        assertEquals(false, Parser.isEmergencyText("За наказом НЕК Укренерго діють стабілізаційні відключення. Розумно споживайте, щоб уникнути екстрених відключень."))
+    }
+
+    @Test
+    fun loeLviv() {
+        val d = Parser.parseLoe(res("loe_today.json"), "1.1")!!
+        assertEquals(LocalDate.of(2026, 12, 2), d.date)
+        assertEquals(listOf(Range(1020, 1260)), d.ranges)
+        assertEquals(listOf(Range(660, 810)), Parser.parseLoe(res("loe_today.json"), "3.1")!!.ranges)
+        assertNull(Parser.parseLoe(res("loe_tomorrow.json"), "1.1")) // ще не опубліковано
+    }
+
+    @Test
+    fun guessFromChannel() {
+        assertEquals("1.1", Parser.tgGroup(msgs))
+        assertEquals(RegionDef.KYIV, RegionDef.guess(msgs.joinToString("\n") { it.text }))
+        assertEquals(RegionDef.DNIPRO, RegionDef.guess("🚨 м. Дніпро, вул. Робоча · черга 3.2"))
+        assertEquals(RegionDef.KYIV_REGION, RegionDef.guess("Київська обл., м. Бровари · черга 2.1"))
+    }
+
+    @Test
+    fun telegramNotifications() {
+        assertEquals("СвітлоБот ⚡ Бикова 4", Parser.channelTitle(res("tg.html")))
+        val title = "СвітлоБот ⚡ Бикова 4"
+        val single = Parser.TgNotif(title, listOf("🔴 06:32 Світло зникло\n🕓 Воно було 8год 49хв"))
+        assertEquals(single.texts, Parser.matchNotification(single, title))
+        // чужий чат — ігноруємо
+        assertNull(Parser.matchNotification(Parser.TgNotif("Мама", listOf("Світло зникло?")), title))
+        // згруповане сповіщення Telegram
+        val grouped = Parser.TgNotif("Telegram", listOf("Мама: привіт", "СвітлоБот ⚡ Бикова 4: 🟢 10:33 Світло з'явилося"))
+        assertEquals(listOf("🟢 10:33 Світло з'явилося"), Parser.matchNotification(grouped, title))
+        // назва ще невідома — приймаємо лише формат СвітлоБота
+        assertNotNull(Parser.matchNotification(single.copy(title = "Щось"), null))
+        assertNull(Parser.matchNotification(Parser.TgNotif("Щось", listOf("привіт")), null))
+
+        val t = ZonedDateTime.of(2026, 12, 2, 6, 36, 0, 0, KYIV)
+        val ev = Parser.lastPowerEvent(single.texts.map { Parser.TgMsg(t, it) })!!
+        assertEquals(false, ev.on)
+        assertEquals(ZonedDateTime.of(2026, 12, 2, 6, 32, 0, 0, KYIV), ev.at)
+    }
+
+    @Test
+    fun boundaries() {
+        assertEquals(90, Texts.minutesToNextBoundary(sched, at(6))) // 07:30
+        assertEquals(30, Texts.minutesToNextBoundary(sched, at(15))) // 15:30
+        assertEquals(120, Texts.minutesToNextBoundary(sched, at(16))) // 18:00 (далі злито з завтра до 02:00)
+        assertNull(Texts.minutesToNextBoundary(sched.copy(today = null, tomorrow = null), at(12)))
+    }
+
+    private fun ms(d: Int, h: Int, m: Int = 0) = ZonedDateTime.of(2026, 12, d, h, m, 0, 0, KYIV).toInstant().toEpochMilli()
+
+    @Test
+    fun powerEventsFromChannel() {
+        val ev = Parser.powerEvents(msgs)
+        assertTrue("events: ${ev.size}", ev.size >= 10)
+        // остання подія — 01.12 23:50 світло з'явилося
+        assertEquals(PowerEvt(ms(1, 23, 50), true), ev.last())
+        assertTrue(msgs.all { it.id > 0 })
+    }
+
+    @Test
+    fun mergeEventsDedupesAndPrunes() {
+        val now = ms(10, 12)
+        val old = listOf(PowerEvt(ms(1, 0), false)) // старше 15 днів? ні — 9 днів, лишається
+        val add = listOf(PowerEvt(ms(5, 10), false), PowerEvt(ms(5, 10), false), PowerEvt(ms(5, 14), true), PowerEvt(ms(5, 15), true))
+        val m = Stats.mergeEvents(old, add, now)
+        // однаковий стан підряд — лишається найраніший; дубль тієї ж хвилини — один
+        assertEquals(listOf(PowerEvt(ms(1, 0), false), PowerEvt(ms(5, 14), true)), m)
+        assertTrue(Stats.mergeEvents(m, emptyList(), ms(30, 0)).isEmpty())
+    }
+
+    @Test
+    fun weekStats() {
+        val now = ZonedDateTime.of(2026, 12, 2, 12, 0, 0, 0, KYIV)
+        val ev = listOf(
+            PowerEvt(ms(1, 0), true),
+            PowerEvt(ms(1, 6), false), PowerEvt(ms(1, 10), true), // 1.12: 4 год без світла
+            PowerEvt(ms(2, 3), false), PowerEvt(ms(2, 9), true), // 2.12: 6 год без світла до 12:00
+        )
+        val st = Stats.days(ev, emptyMap(), now, 3)
+        assertEquals(LocalDate.of(2026, 11, 30), st[0].date)
+        assertEquals(1440, st[0].unknownMin) // до першої події — невідомо
+        assertEquals(20 * 60, st[1].onMin)
+        assertEquals(4 * 60, st[1].offMin)
+        assertEquals(6 * 60, st[2].onMin)
+        assertEquals(6 * 60, st[2].offMin)
+        assertEquals(6 * 60, Stats.longestOutage(ev, now.minusDays(7), now))
+        assertEquals(26 * 100 / 36, Stats.percentOn(st)) // 26 год зі світлом з 36 відомих
+        // без каналу — за графіком
+        val planned = Stats.days(emptyList(), mapOf(LocalDate.of(2026, 12, 2) to listOf(Range(0, 300), Range(450, 930))), now, 1, live = false)
+        assertEquals(300 + (720 - 450), planned[0].plannedOffMin) // сьогодні рахуємо лише до «зараз»
+    }
+
+    @Test
+    fun countdownTimer() {
+        assertEquals(90 to "до відкл.", Texts.countdown(sched, at(6), Kind.ON))
+        assertEquals(390 to "до світла", Texts.countdown(sched, at(9), Kind.OFF))
+        assertNull(Texts.countdown(sched, at(9), Kind.ON)) // за графіком відключення, але світло є — таймер ні до чого
+        assertEquals("1:30", Widgets.timerText(90))
+        assertEquals("25 хв", Widgets.timerText(25))
+    }
+
+    @Test
+    fun scheduleSignature() {
+        assertEquals("0-300,450-930?", Notifier.schedSig(listOf(Range(0, 300), Range(450, 930, true))))
+        assertEquals(Range(1080, 1560), Notifier.nextOutage(sched, at(16)))
+    }
+
+    @Test
+    fun shareTexts() {
+        val repo = BuildConfig.UPDATE_REPO.ifBlank { "owner/svitlo-widget" }
+        val base = "https://github.com/$repo/releases/latest/download"
+        val a = ShareKit.android(base)
+        // Telegram обрізає підпис до файлу на 1024 символах
+        assertTrue("android text ${a.length} chars", a.length <= 1024)
+        assertTrue(a.contains("Все одно встановити") && a.contains("https://github.com/$repo"))
+        val i = ShareKit.iphone(base)
+        assertTrue(i.length <= 4096) // ліміт повідомлення Telegram
+        assertTrue(i.contains("$base/svitlo.js") && i.contains("Scriptable"))
+        assertTrue(ShareKit.installer(base).contains("replace(/[^/]+$/,\"Світло.js\")"))
+        // збірка без автооновлень — без посилань
+        assertTrue(!ShareKit.android(null).contains("http") && !ShareKit.iphone(null).contains("const c="))
+        assertTrue(ShareKit.faq().contains("Play Захист"))
+        // короткий пост у групу влазить у підпис до APK — одне повідомлення
+        val s = ShareKit.groupShort(base)
+        assertTrue("short group post ${s.length} chars", s.length <= 1024)
+        assertTrue(s.contains("Все одно встановити") && s.contains("#-iphone"))
+        val g = ShareKit.group(base)
+        assertTrue("group post ${g.length} chars", g.length <= 4096)
+        // готові тексти — release.ps1 кладе їх у dist/
+        java.io.File("build/share").mkdirs()
+        java.io.File("build/share/group_post.txt").writeText(s)
+        java.io.File("build/share/group_post_full.txt").writeText(g)
+        java.io.File("build/share/android_friend.txt").writeText(a)
+        java.io.File("build/share/iphone_friend.txt").writeText(i)
+    }
+
+    /** Імітація Yasno: шукає підрядок у назві без урахування регістру, не більше 20 результатів. */
+    private val kyivStreets = listOf(
+        "бул. Бикова Леоніда", "вул. Хрещатик", "вул. Набережно-Хрещатицька", "вул. Перемоги", "сел. Перемоги",
+        "пров. Мар’яненка Івана", "вул. Шевченка", "бул. Шевченка Тараса", "вул. Шевченка Тараса (Жуляни)",
+        "пров. Шевченка Тараса", "вул. Шевченка Тараса (Троєщина)", "Києво-Святошинський, вул.Т.Шевченка",
+        "вул. Українська", "бул. Українки Лесі", "вул. Українки Лесі", "майдан Лесі Українки", "просп. Оболонський",
+        "вул. Садова (Оболонський)", "просп. Степана Бандери", "пров. Степана Бандери", "вул. Героїв Дніпра",
+    ).mapIndexed { i, n -> Yasno.Item(i, n) }
+    private val queries = mutableListOf<String>()
+    private fun fakeYasno(q: String): List<Yasno.Item> {
+        queries += q
+        return kyivStreets.filter { it.name.lowercase().contains(q.lowercase()) }.take(20)
+    }
+    private fun find(q: String) = StreetSearch.search(q, ::fakeYasno).map { it.name }
+
+    @Test
+    fun streetSearch() {
+        assertEquals("бул. Шевченка Тараса", find("Тараса Шевченка").first())
+        assertEquals("бул. Шевченка Тараса", find("бульвар Тараса Шевченка").first())
+        assertEquals(listOf("бул. Бикова Леоніда"), find("Леоніда Бикова"))
+        assertEquals("просп. Оболонський", find("проспект Оболонський").first())
+        assertEquals("просп. Оболонський", find("пр. Оболонський").first())
+        assertTrue(find("Шевченко").contains("вул. Шевченка"))
+        assertEquals(listOf("пров. Мар’яненка Івана"), find("Мар'яненка"))
+        assertEquals(listOf("бул. Бикова Леоніда"), find("Быкова"))
+        assertEquals(listOf("бул. Бикова Леоніда"), find("бул. Бикова")) // як і раніше
+        assertTrue(find("Крещатик").contains("вул. Хрещатик"))
+        assertTrue(find("Украинки").first().contains("Українки"))
+        assertEquals("просп. Степана Бандери", find("проспект Бандери").first())
+        assertTrue(StreetSearch.candidates("Хр").isEmpty()) // закоротко
+        assertTrue(StreetSearch.candidates("вул.").isEmpty())
+        // однослівний запит, знайдено одразу — лише один запит до Yasno
+        queries.clear(); find("Хрещатик"); assertEquals(1, queries.size)
+    }
+
+    /** Імітація будинків Yasno: підрядок, природний порядок, не більше 20. */
+    private val bigStreet = (1..150).flatMap { n -> listOf("$n") + (if (n % 7 == 0) listOf("${n}А", "$n/2") else emptyList()) }
+        .mapIndexed { i, n -> Yasno.Item(i, n) }
+    private var houseCalls = 0
+    private fun fakeHouses(q: String): List<Yasno.Item> {
+        houseCalls++
+        return bigStreet.filter { it.name.contains(q) }.sortedWith(HouseSearch.natural).take(HouseSearch.CAP)
+    }
+
+    @Test
+    fun housesBeyondYasnoLimit() {
+        val all = HouseSearch.all(::fakeHouses)
+        assertTrue("collected ${all.size}", all.size > 100) // замість 20
+        assertEquals("1", all.first().name)
+        // будинок, якого немає серед зібраних, знаходиться окремим запитом
+        val partial = all.filter { it.name != "147" }
+        assertEquals("147", HouseSearch.search("147", partial, ::fakeHouses).first().name)
+        // точний номер першим, далі 21А/21/2, але не 210
+        val r = HouseSearch.search("21", all, ::fakeHouses).map { it.name }
+        assertEquals(listOf("21", "21А", "21/2"), r.take(3))
+        assertTrue("121" in r && r.indexOf("121") > 2)
+        // коротка вулиця — один запит
+        houseCalls = 0
+        HouseSearch.all { q -> fakeHouses(q).take(12).also { } }
+        assertEquals(1, houseCalls)
+        // латинська «A» замість кириличної
+        assertEquals("21А", HouseSearch.rank("21A", all).first().name)
+    }
+
+    @Test
+    fun normalize() {
+        assertEquals("1.1", Parser.normalizeGroup("1,1"))
+        assertEquals("svitlobot_bukova4", Parser.normalizeChannel("https://t.me/svitlobot_bukova4"))
+        assertEquals("svitlobot_bukova4", Parser.normalizeChannel("@svitlobot_bukova4"))
+    }
+}
