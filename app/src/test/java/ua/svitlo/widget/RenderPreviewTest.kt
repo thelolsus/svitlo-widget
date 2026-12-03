@@ -219,7 +219,11 @@ class RenderPreviewTest {
         p.addEvents(fakeEvents())
         p.lastAttempt = System.currentTimeMillis()
         runCatching { androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder().build()) }
-        val act = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        renderActivity(org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get(), "6_app")
+        renderActivity(org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get(), "6_settings")
+    }
+
+    private fun renderActivity(act: android.app.Activity, name: String) {
         val root = act.findViewById<View>(android.R.id.content)
         val d = ctx.resources.displayMetrics.density
         val w = (400 * d).toInt()
@@ -235,6 +239,6 @@ class RenderPreviewTest {
         c.drawColor(Color.rgb(11, 16, 22))
         content.draw(c)
         File("build/preview").mkdirs()
-        File("build/preview/6_app.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("build/preview/$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

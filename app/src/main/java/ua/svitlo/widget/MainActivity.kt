@@ -72,22 +72,11 @@ class MainActivity : Activity() {
             if (c.channel.isNotBlank()) autoFromChannel(c, before.first, before.second)
         }
         findViewById<Button>(R.id.find_channel).setOnClickListener { open("https://svitlobot.in.ua/map") }
-        findViewById<Button>(R.id.notif_access).setOnClickListener { openNotifAccess() }
-        findViewById<Button>(R.id.interval).setOnClickListener {
-            val opts = listOf(2, 3, 5, 10, 15)
-            choose("Перевіряти кожні…", opts.map { "$it хв" + if (it == 2) " (більше трафіку і батареї)" else "" }) { i ->
-                s.interval = opts[i]
-                Sched.scheduleNext(this)
-                updateLive()
-            }
-        }
-        setupNotifications()
-        setupLook()
+        val openSettings = View.OnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<View>(R.id.settings_btn).setOnClickListener(openSettings)
+        findViewById<View>(R.id.perm_fix).setOnClickListener(openSettings)
 
         findViewById<Button>(R.id.update_btn).setOnClickListener { doUpdate() }
-        findViewById<Button>(R.id.check_update).setOnClickListener { checkUpdate(manual = true) }
-        findViewById<Button>(R.id.check_update).text = "⟳  Перевірити оновлення (зараз ${BuildConfig.VERSION_NAME})"
-        if (Updater.base() == null) findViewById<View>(R.id.check_update).visibility = View.GONE
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -97,10 +86,6 @@ class MainActivity : Activity() {
         checkUpdate(manual = false)
         findViewById<Button>(R.id.pin).setOnClickListener { pinWidget() }
         findViewById<Button>(R.id.share).setOnClickListener { share() }
-        findViewById<Button>(R.id.faq).setOnClickListener { showFaq() }
-        findViewById<Button>(R.id.battery).setOnClickListener {
-            startExternal(Intent(SysSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
         updateUi()
         if (cfg.configured) refresh()
     }
@@ -115,9 +100,22 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        updateLive()
         showUpdate()
-        updateNotifUi()
+        showPermWarning()
+        showPreview() // вигляд міг змінитися в налаштуваннях
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        showPermWarning()
+    }
+
+    /** Як у «Пари»: на головному лише коротке попередження, все інше — в ⚙. */
+    private fun showPermWarning() {
+        val miss = Perms.missing(this, s)
+        findViewById<View>(R.id.perm_card).visibility = if (miss.isEmpty()) View.GONE else View.VISIBLE
+        findViewById<TextView>(R.id.perm_text).text = "Не дозволено: " + miss.joinToString(", ") { it.title.lowercase() } +
+            ". Натисни «Налаштувати» — це займе хвилину."
     }
 
     // ---------- адреси (профілі) ----------
@@ -263,7 +261,6 @@ class MainActivity : Activity() {
                 if (isFinishing) return@runOnUiThread
                 if (s.current == pid && groupBefore.isBlank() && cfg.group.isNotBlank()) toast("З каналу визначено групу ${cfg.group}")
                 updateUi()
-                updateLive()
             }
         }.start()
         Sched.ensurePeriodic(this)
@@ -299,137 +296,6 @@ class MainActivity : Activity() {
         snap.fetchedAt?.let { sb.append("Оновлено: ").append(Texts.time(it, now)).append('\n') }
         if (snap.errors.isNotEmpty()) sb.append(snap.errors.joinToString("\n"))
         info.text = sb.toString().trim()
-    }
-
-    // ---------- сповіщення ----------
-
-    private fun setupNotifications() {
-        fun bind(id: Int, get: () -> Boolean, set: (Boolean) -> Unit) {
-            findViewById<Switch>(id).apply {
-                isChecked = get()
-                setOnCheckedChangeListener { _, v ->
-                    set(v)
-                    Sched.scheduleNext(this@MainActivity)
-                    updateNotifUi()
-                }
-            }
-        }
-        bind(R.id.sw_power, { s.notifyPower }, { s.notifyPower = it })
-        bind(R.id.sw_remind, { s.notifyRemind }, { s.notifyRemind = it })
-        bind(R.id.sw_sched, { s.notifySchedule }, { s.notifySchedule = it })
-        bind(R.id.sw_emerg, { s.notifyEmergency }, { s.notifyEmergency = it })
-        findViewById<Button>(R.id.remind_time).setOnClickListener {
-            val opts = listOf(10, 15, 30, 60)
-            choose("Нагадати за…", opts.map { "$it хв до відключення" }) { i ->
-                s.remindMinutes = opts[i]
-                Sched.scheduleNext(this)
-                updateNotifUi()
-            }
-        }
-        findViewById<Button>(R.id.exact_alarm).setOnClickListener {
-            if (Build.VERSION.SDK_INT >= 31) {
-                startExternal(Intent(SysSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
-            }
-        }
-        updateNotifUi()
-    }
-
-    private fun updateNotifUi() {
-        findViewById<Button>(R.id.remind_time).apply {
-            text = "Нагадувати за ${s.remindMinutes} хв"
-            visibility = if (s.notifyRemind) View.VISIBLE else View.GONE
-        }
-        val am = getSystemService(AlarmManager::class.java)
-        val needExact = Build.VERSION.SDK_INT >= 31 && s.notifyRemind && am?.canScheduleExactAlarms() == false
-        findViewById<View>(R.id.exact_alarm).visibility = if (needExact) View.VISIBLE else View.GONE
-    }
-
-    // ---------- вигляд ----------
-
-    private fun setupLook() {
-        val theme = findViewById<Button>(R.id.theme_btn)
-        val opacity = findViewById<Button>(R.id.opacity_btn)
-        fun texts() {
-            theme.text = if (s.lightTheme) "☀ Світла тема" else "🌙 Темна тема"
-            opacity.text = "Фон: ${s.opacity}%"
-        }
-        fun changed() {
-            texts()
-            Widgets.renderAll(this)
-            showPreview()
-        }
-        theme.setOnClickListener { s.lightTheme = !s.lightTheme; changed() }
-        opacity.setOnClickListener {
-            val opts = listOf(100, 90, 75, 60, 40, 20)
-            choose("Непрозорість фону", opts.map { "$it%" }) { i -> s.opacity = opts[i]; changed() }
-        }
-        findViewById<Switch>(R.id.sw_colorbg).apply {
-            isChecked = s.colorBg
-            setOnCheckedChangeListener { _, v -> s.colorBg = v; changed() }
-        }
-        findViewById<Switch>(R.id.sw_timer).apply {
-            isChecked = s.centerTimer
-            setOnCheckedChangeListener { _, v -> s.centerTimer = v; changed() }
-        }
-        texts()
-    }
-
-    // ---------- миттєві оновлення ----------
-
-    private fun updateLive() {
-        val on = TgNotifyService.isEnabled(this)
-        val hasChannel = Prefs.all(this).any { it.channel.isNotBlank() }
-        findViewById<TextView>(R.id.live_status).text = when {
-            on && hasChannel -> "✓ Увімкнено: світло оновлюється за секунди"
-            on -> "✓ Увімкнено (додай канал СвітлоБота для миттєвого статусу)"
-            else -> "Вимкнено — віджет перевіряє лише кожні ${s.interval} хв"
-        }
-        findViewById<TextView>(R.id.live_hint).text = if (on) {
-            "Щойно СвітлоБот напише в канал, віджет оновиться одразу. Ще він оновлюється, коли вмикаєш екран, і щохвилини підправляє час. " +
-                "Підпишись на канал у Telegram і не вимикай у ньому сповіщення."
-        } else {
-            "Застосунок читатиме лише сповіщення Telegram з твоїх каналів СвітлоБота — і одразу оновлюватиме віджет. " +
-                "Якщо Android пише «Обмежене налаштування»: Налаштування → Застосунки → Світло віджет → ⋮ → «Дозволити обмежені налаштування», потім знову сюди."
-        }
-        findViewById<Button>(R.id.notif_access).text = if (on) "Доступ до сповіщень: увімкнено" else "Увімкнути миттєві оновлення"
-        findViewById<Button>(R.id.interval).text = "Перевіряти кожні: ${s.interval} хв"
-    }
-
-    /**
-     * Чесне попередження перед доступом до сповіщень (вимога Google Play — prominent disclosure):
-     * що саме читаємо, навіщо і що нічого нікуди не відправляємо.
-     */
-    private fun openNotifAccess() {
-        AlertDialog.Builder(this)
-            .setTitle("Доступ до сповіщень")
-            .setMessage(
-                "Щоб віджет оновлювався в ту ж секунду, коли СвітлоБот пише «Світло зникло / з'явилося», " +
-                    "застосунку потрібен доступ до сповіщень.\n\n" +
-                    "• Читаються лише сповіщення Telegram з каналу СвітлоБота, який ти вказав" +
-                    (cfg.channel.takeIf { it.isNotBlank() }?.let { " (@$it)" } ?: "") + ".\n" +
-                    "• Решта сповіщень (повідомлення, інші застосунки) ігнорується і ніде не зберігається.\n" +
-                    "• Нічого не відправляється — ні нам, ні третім особам.\n\n" +
-                    "Без доступу все працює, просто віджет перевіряє канал сам кожні кілька хвилин. " +
-                    "Вимкнути можна будь-коли в налаштуваннях Android.",
-            )
-            .setPositiveButton("Зрозуміло, далі") { _, _ -> openNotifAccessSettings() }
-            .setNegativeButton("Не зараз", null)
-            .show()
-    }
-
-    private fun openNotifAccessSettings() {
-        val detail = if (Build.VERSION.SDK_INT >= 30) {
-            Intent(SysSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                .putExtra(
-                    SysSettings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                    ComponentName(this, TgNotifyService::class.java).flattenToString(),
-                )
-        } else {
-            null
-        }
-        val list = Intent(SysSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        val ok = detail != null && runCatching { startActivity(detail.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        if (!ok) startExternal(list)
     }
 
     // ---------- автооновлення ----------
@@ -800,15 +666,6 @@ class MainActivity : Activity() {
     private fun shareText(text: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         startExternal(Intent.createChooser(send, "Поділитися"))
-    }
-
-    private fun showFaq() {
-        AlertDialog.Builder(this)
-            .setTitle("Нюанси й питання")
-            .setMessage(ShareKit.faq())
-            .setPositiveButton("Зрозуміло", null)
-            .apply { Updater.linksBase()?.let { b -> setNeutralButton("Сторінка") { _, _ -> ShareKit.page(b)?.let { open(it) } } } }
-            .show()
     }
 
     private fun pinWidget() {
