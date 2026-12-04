@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 12
+const VERSION = 13
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -792,13 +792,15 @@ function ringImage(snap, ui, now, size) {
   const pt = (r, deg) => { const a = (deg - 90) * Math.PI / 180; return new Point(c + r * Math.cos(a), c + r * Math.sin(a)) }
   for (let i = 0; i < 48; i++) {
     const a0 = i * 7.5 + 0.9, a1 = (i + 1) * 7.5 - 0.9
+    const st = slotState(day, i)
+    // відключення — тонкі поділки: у тонованому режимі iOS (все одним кольором) їх видно за формою
+    const thin = st === 2 ? stroke * 0.3 : 0
     const pts = []
-    for (let k = 0; k <= 3; k++) pts.push(pt(rOut, a0 + (a1 - a0) * k / 3))
-    for (let k = 3; k >= 0; k--) pts.push(pt(rIn, a0 + (a1 - a0) * k / 3))
+    for (let k = 0; k <= 3; k++) pts.push(pt(rOut - thin, a0 + (a1 - a0) * k / 3))
+    for (let k = 3; k >= 0; k--) pts.push(pt(rIn + thin, a0 + (a1 - a0) * k / 3))
     const p = new Path()
     p.addLines(pts)
     p.closeSubpath()
-    const st = slotState(day, i)
     dc.addPath(p)
     dc.setFillColor(slotColor(st, (i + 1) * 30 <= nowMin && st !== 0))
     dc.fillPath()
@@ -849,10 +851,11 @@ function barImage(day, w, h, dimBefore) {
   const cell = w / 48
   for (let i = 0; i < 48; i++) {
     const gap = i % 2 ? 2 : 0.8
-    const p = new Path()
-    p.addRoundedRect(new Rect(i * cell + 0.5, 0, cell - gap, h), 1.5, 1.5)
-    dc.addPath(p)
     const st = slotState(day, i)
+    const thin = st === 2 ? h * 0.3 : 0 // відключення — нижчі, видно і без кольору
+    const p = new Path()
+    p.addRoundedRect(new Rect(i * cell + 0.5, thin, cell - gap, h - thin * 2), 1.5, 1.5)
+    dc.addPath(p)
     dc.setFillColor(slotColor(st, dimBefore != null && (i + 1) * 30 <= dimBefore && st !== 0))
     dc.fillPath()
   }
@@ -882,11 +885,12 @@ function weekImage(st, now, w, h) {
       if (d.planned == null) { on = 0; off = 0; unk = elapsed } else { off = d.planned; on = elapsed - d.planned; unk = 0 }
     }
     let y = bottom
-    for (const [m, c] of [[off, new Color(t.red)], [on, new Color(t.green)], [unk, new Color(t.gray, 0.4)]]) {
+    for (const [m, c, k] of [[off, new Color(t.red), 0.5], [on, new Color(t.green), 1], [unk, new Color(t.gray, 0.4), 1]]) {
       if (m <= 0) continue
       const hh = full * m / 1440
       const p = new Path()
-      p.addRoundedRect(new Rect(x0, y - hh, barW, hh), 3, 3)
+      // частина «без світла» вужча — щоб у тонованому режимі iOS відрізнялась від «світло було»
+      p.addRoundedRect(new Rect(x0 + barW * (1 - k) / 2, y - hh, barW * k, hh), 3, 3)
       dc.addPath(p); dc.setFillColor(c); dc.fillPath()
       y -= hh
     }
