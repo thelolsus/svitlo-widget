@@ -123,7 +123,15 @@ class PlayAssetsTest {
         save(b, name)
     }
 
-    private fun appScreen(): Bitmap {
+    /** Як на телефоні, де все вже дозволено — без жовтого попередження. */
+    private fun grantAll() {
+        org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.os.PowerManager::class.java))
+            .setIgnoringBatteryOptimizations(ctx.packageName, true)
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    private fun appScreen(cls: Class<out android.app.Activity> = MainActivity::class.java): Bitmap {
+        grantAll()
         val p = Prefs(ctx)
         p.group = "1.1"
         p.address = "бул. Бикова Леоніда, 4"
@@ -133,7 +141,7 @@ class PlayAssetsTest {
         p.addEvents(events())
         p.lastAttempt = System.currentTimeMillis()
         runCatching { androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder().build()) }
-        val act = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val act = org.robolectric.Robolectric.buildActivity(cls).setup().get()
         val root = act.findViewById<View>(android.R.id.content)
         val d = ctx.resources.displayMetrics.density
         val w = (400 * d).toInt()
@@ -179,10 +187,12 @@ class PlayAssetsTest {
         screen("screen_3.png", "Екстрені відключення", "Віджет попереджає, коли графік не діє — за даними Yasno і ДТЕК",
             listOf(widget(snap(false, true, null), WSize.MEDIUM), widget(snap(null, true, null), WSize.MEDIUM, channel = "")), listOf(960f, 960f))
 
-        // екран застосунку: верх і середина
+        // екран застосунку: верх і середина; потім налаштування (⚙)
         val app = appScreen()
+        val set = appScreen(SettingsActivity::class.java)
         val w = 1080; val h = 1920
-        for ((i, top) in listOf(0, (app.height * 0.33).toInt()).withIndex()) {
+        for ((i, pair) in listOf(app to 0, app to (app.height * 0.33).toInt(), set to 0).withIndex()) {
+            val (app, top) = pair
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(b)
             c.drawColor(Color.rgb(11, 16, 22))
