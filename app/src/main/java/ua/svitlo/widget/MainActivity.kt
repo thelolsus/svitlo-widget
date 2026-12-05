@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     /** Адреса, яку зараз редагуємо (беремо щоразу свіжою). */
     private val cfg: Prefs get() = Prefs(this, s.current)
     private var previewSize = WSize.MEDIUM
+    /** Статистика: 7 — тиждень, 30 — місяць. */
+    private var statsDays = 7
     private var shownChannelPid = -1
 
     private lateinit var preview: FrameLayout
@@ -58,6 +60,8 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.prev_s).setOnClickListener { previewSize = WSize.SMALL; showPreview() }
         findViewById<View>(R.id.prev_m).setOnClickListener { previewSize = WSize.MEDIUM; showPreview() }
         findViewById<View>(R.id.prev_l).setOnClickListener { previewSize = WSize.LARGE; showPreview() }
+        findViewById<View>(R.id.stats_w).setOnClickListener { statsDays = 7; showStats(cfg) }
+        findViewById<View>(R.id.stats_m).setOnClickListener { statsDays = 30; showStats(cfg) }
 
         findViewById<Button>(R.id.pick_address).setOnClickListener { pickRegion() }
         findViewById<Button>(R.id.manual_group).setOnClickListener { manualGroup() }
@@ -212,7 +216,7 @@ class MainActivity : Activity() {
         }
         for ((id, sz) in listOf(R.id.prev_s to WSize.SMALL, R.id.prev_m to WSize.MEDIUM, R.id.prev_l to WSize.LARGE)) {
             findViewById<TextView>(id).apply {
-                setTextColor(if (sz == previewSize) getColor(R.color.text) else getColor(R.color.muted))
+                setTextColor(if (sz == previewSize) col(R.color.text) else col(R.color.muted))
                 alpha = if (sz == previewSize) 1f else 0.7f
             }
         }
@@ -230,23 +234,16 @@ class MainActivity : Activity() {
     private fun showStats(c: Prefs) {
         val now = ZonedDateTime.now(KYIV)
         val live = c.channel.isNotBlank()
-        val stats = Stats.days(c.events, c.schedHistory, now, 7, live)
+        for ((id, n) in listOf(R.id.stats_w to 7, R.id.stats_m to 30)) {
+            findViewById<TextView>(id).apply {
+                setTextColor(col(if (n == statsDays) R.color.text else R.color.muted))
+                alpha = if (n == statsDays) 1f else 0.7f
+            }
+        }
+        val stats = Stats.days(c.events, c.schedHistory, now, statsDays, live)
         findViewById<TextView>(R.id.stats_title).text = Texts.weekTitle(stats)
         findViewById<ImageView>(R.id.stats_img).setImageBitmap(Widgets.week(stats, now, Theme.DARK))
-        val today = stats.last()
-        val lines = mutableListOf<String>()
-        if (live) {
-            if (today.onMin + today.offMin > 0) {
-                lines += "Сьогодні: світло ${Texts.duration(today.onMin.toLong())} · без світла ${Texts.duration(today.offMin.toLong())}"
-            }
-            val longest = Stats.longestOutage(c.events, now.minusDays(7), now)
-            if (longest > 0) lines += "Найдовше відключення за тиждень: ${Texts.duration(longest.toLong())}"
-            lines += "Дані з каналу СвітлоБота. Зелене — світло було, червоне — не було, сіре — невідомо."
-        } else {
-            today.plannedOffMin?.let { lines += "Сьогодні за графіком без світла: ${Texts.duration(it.toLong())}" }
-            lines += "Без каналу СвітлоБота статистика рахується за графіком. Додай канал — буде реальна."
-        }
-        findViewById<TextView>(R.id.stats_text).text = lines.joinToString("\n")
+        findViewById<TextView>(R.id.stats_text).text = Texts.statsLines(stats, c.events, now, live).joinToString("\n")
     }
 
     private fun refresh() {
@@ -517,7 +514,7 @@ class MainActivity : Activity() {
         val status = TextView(this).apply {
             setPadding(0, (8 * d).toInt(), 0, (4 * d).toInt())
             textSize = 13f
-            setTextColor(getColor(R.color.muted))
+            setTextColor(col(R.color.muted))
         }
         var items: List<Yasno.Item> = emptyList()
         val adapter = android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf())
@@ -670,7 +667,7 @@ class MainActivity : Activity() {
 
     private fun pinWidget() {
         val mgr = AppWidgetManager.getInstance(this)
-        if (!mgr.isRequestPinAppWidgetSupported) {
+        if (Build.VERSION.SDK_INT < 26 || !mgr.isRequestPinAppWidgetSupported) {
             toast("Додай вручну: довге натискання на робочий стіл → Віджети → Світло")
             return
         }

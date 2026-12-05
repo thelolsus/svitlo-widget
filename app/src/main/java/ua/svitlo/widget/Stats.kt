@@ -20,7 +20,8 @@ data class DayStat(
 
 /** Статистика без Android API — тестується на JVM. */
 object Stats {
-    private const val KEEP_DAYS = 15L
+    /** Скільки днів історії тримаємо: місяць статистики + запас. */
+    const val KEEP_DAYS = 40L
 
     fun mergeEvents(old: List<PowerEvt>, add: List<PowerEvt>, nowMs: Long): List<PowerEvt> {
         val minAt = nowMs - KEEP_DAYS * 86_400_000L

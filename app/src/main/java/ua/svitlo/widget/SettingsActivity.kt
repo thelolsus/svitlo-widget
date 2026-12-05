@@ -47,6 +47,40 @@ class SettingsActivity : Activity() {
             setOnClickListener { checkUpdate() }
         }
         findViewById<Button>(R.id.faq).setOnClickListener { showFaq() }
+        findViewById<Button>(R.id.add_tile).apply {
+            visibility = if (Build.VERSION.SDK_INT >= 24) View.VISIBLE else View.GONE
+            setOnClickListener { addTile() }
+        }
+    }
+
+    /** Android 13+ сам пропонує додати плитку; на старших — підказка, як зробити це вручну. */
+    private fun addTile() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val sbm = getSystemService(android.app.StatusBarManager::class.java)
+            if (sbm != null) {
+                sbm.requestAddTileService(
+                    ComponentName(this, SvitloTile::class.java), "Світло",
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat), mainExecutor,
+                ) { r ->
+                    when (r) {
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> toast("Плитку додано — свайпни шторку вниз")
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> toast("Плитка вже є в шторці")
+                        else -> {}
+                    }
+                }
+                return
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Плитка в шторці")
+            .setMessage(
+                "1. Свайпни шторку вниз двічі, щоб відкрились усі плитки.\n" +
+                    "2. Натисни ✎ (олівець / «Змінити»).\n" +
+                    "3. Знайди плитку «Світло» і перетягни її нагору.\n\n" +
+                    "На ній видно, чи є світло і скільки до зміни. Тап — відкриває застосунок.",
+            )
+            .setPositiveButton("Зрозуміло", null)
+            .show()
     }
 
     override fun onResume() {
@@ -77,7 +111,7 @@ class SettingsActivity : Activity() {
                 setTextColor(0xFF0B1016.toInt())
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(if (c.ok) getColor(R.color.accent) else if (c.important) 0xFFF87171.toInt() else 0xFFFBBF24.toInt())
+                    setColor(if (c.ok) col(R.color.accent) else if (c.important) 0xFFF87171.toInt() else 0xFFFBBF24.toInt())
                 }
             }
             row.addView(mark, LinearLayout.LayoutParams(dp(26), dp(26)))
@@ -87,12 +121,12 @@ class SettingsActivity : Activity() {
                 addView(TextView(this@SettingsActivity).apply {
                     text = c.title
                     textSize = 15f
-                    setTextColor(getColor(R.color.text))
+                    setTextColor(col(R.color.text))
                 })
                 addView(TextView(this@SettingsActivity).apply {
                     text = if (c.ok) "Дозволено" else c.why
                     textSize = 12f
-                    setTextColor(getColor(R.color.muted))
+                    setTextColor(col(R.color.muted))
                 })
             }
             row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -115,7 +149,7 @@ class SettingsActivity : Activity() {
             text = if (checks.all { it.ok }) "Усе потрібне дозволено 👍"
             else "Після «Дозволити» повернись сюди — галочка оновиться."
             textSize = 12f
-            setTextColor(getColor(R.color.muted))
+            setTextColor(col(R.color.muted))
             setPadding(0, dp(10), 0, 0)
         })
     }

@@ -259,9 +259,28 @@
         <!-- Статистика -->
         <LinearLayout style="@style/Card">
 
-            <TextView
-                style="@style/CardLabel"
-                android:text="СТАТИСТИКА ЗА ТИЖДЕНЬ" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/CardLabel"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="СТАТИСТИКА" />
+
+                <TextView
+                    android:id="@+id/stats_w"
+                    style="@style/Seg"
+                    android:text="Тиждень" />
+
+                <TextView
+                    android:id="@+id/stats_m"
+                    style="@style/Seg"
+                    android:text="Місяць" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/stats_title"

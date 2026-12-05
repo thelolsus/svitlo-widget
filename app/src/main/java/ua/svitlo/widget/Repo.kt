@@ -98,7 +98,7 @@ class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
     /** Порожньо = немає каналу, світло показується за графіком. */
     var channel: String
         get() = sp.getString("channel", "")!!
-        set(v) = sp.edit().putString("channel", Parser.normalizeChannel(v)).putBoolean("backfilled", false).apply()
+        set(v) = sp.edit().putString("channel", Parser.normalizeChannel(v)).putBoolean("backfilledM", false).apply()
     var group: String
         get() = sp.getString("group", "")!!
         set(v) = sp.edit().putString("group", Parser.normalizeGroup(v)).apply()
@@ -144,10 +144,10 @@ class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
         get() = sp.getLong("lastAttempt", 0)
         set(v) = sp.edit().putLong("lastAttempt", v).apply()
 
-    /** Чи вже підтягнули історію каналу за тиждень (для статистики). */
+    /** Чи вже підтягнули історію каналу за місяць (для статистики). Ключ новий: з 9.0 гортаємо глибше, ніж тиждень. */
     var backfilled: Boolean
-        get() = sp.getBoolean("backfilled", false)
-        set(v) = sp.edit().putBoolean("backfilled", v).apply()
+        get() = sp.getBoolean("backfilledM", false)
+        set(v) = sp.edit().putBoolean("backfilledM", v).apply()
 
     // --- історія подій «є/немає світла» (для статистики)
     var events: List<PowerEvt>
@@ -184,7 +184,7 @@ class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
         if (day == null || (day.ranges.isEmpty() && day.status != "ScheduleApplies")) return
         val h = schedHistory.toMutableMap()
         h[day.date] = day.ranges
-        schedHistory = h.filterKeys { !it.isBefore(today.minusDays(14)) }
+        schedHistory = h.filterKeys { !it.isBefore(today.minusDays(Stats.KEEP_DAYS)) }
     }
 
     // --- що вже сповіщали (щоб не повторювати)
@@ -484,15 +484,15 @@ object Repo {
         return snap
     }
 
-    /** Один раз гортає канал назад (до ~8 днів, до 20 сторінок), щоб одразу була статистика за тиждень. */
+    /** Один раз гортає канал назад (до ~31 дня, до 60 сторінок), щоб одразу була статистика за місяць. */
     private fun backfill(cfg: Prefs, first: List<Parser.TgMsg>, now: ZonedDateTime) {
         var oldest = first
-        repeat(SCAN_PAGES) {
-            val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return@repeat
-            if (oldest.minOf { it.time }.isBefore(now.minusDays(8))) return@repeat
+        for (i in 0 until 60) {
+            val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: break
+            if (oldest.minOf { it.time }.isBefore(now.minusDays(31))) break
             val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/${cfg.channel}?before=$minId")) }.getOrNull()
-                ?: return@repeat
-            if (page.isEmpty()) return@repeat
+                ?: break
+            if (page.isEmpty()) break
             cfg.addEvents(Parser.powerEvents(page))
             oldest = page
         }

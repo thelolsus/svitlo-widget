@@ -52,7 +52,7 @@ class TgNotifyService : NotificationListenerService() {
         if (registered) runCatching { unregisterReceiver(rx) }
         registered = false
         // Деякі прошивки (vivo) відключають сервіс — просимо систему підключити знову
-        runCatching { requestRebind(ComponentName(this, TgNotifyService::class.java)) }
+        if (android.os.Build.VERSION.SDK_INT >= 24) runCatching { requestRebind(ComponentName(this, TgNotifyService::class.java)) }
     }
 
     override fun onDestroy() {

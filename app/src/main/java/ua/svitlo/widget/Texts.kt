@@ -178,7 +178,9 @@ object Texts {
         val cur = ranges.firstOrNull { nowMin >= it.start && nowMin < it.end }
         return when (kind) {
             Kind.OFF -> cur?.let { (it.end - nowMin) to "до світла" }
-            Kind.ON -> if (cur != null) null else ranges.firstOrNull { it.start > nowMin }?.let { (it.start - nowMin) to "до відкл." }
+            // світло є, хоча за графіком зараз відключення — рахуємо до кінця цього вікна
+            Kind.ON -> if (cur != null) (cur.end - nowMin) to "до кінця відкл."
+                else ranges.firstOrNull { it.start > nowMin }?.let { (it.start - nowMin) to "до відкл." }
             Kind.UNKNOWN -> null
         }
     }
@@ -196,11 +198,63 @@ object Texts {
         if (stats.any { it.live }) {
             val p = Stats.percentOn(stats) ?: return "Статистика збирається…"
             val on = stats.sumOf { it.onMin }
-            return "Світло за тиждень: $p% часу · ${on / 60} год"
+            val period = if (stats.size > 7) "${stats.size} днів" else "тиждень"
+            return "Світло за $period: $p% часу · ${on / 60} год"
         }
         val planned = stats.mapNotNull { it.plannedOffMin }
         if (planned.isEmpty()) return "Статистика збирається…"
         return "За графіком без світла: ${planned.sum() / 60} год за ${planned.size} дн."
+    }
+
+    /** Підказка в нагадуванні перед відключенням — з урахуванням заряду телефона. */
+    fun chargeHint(pct: Int?, charging: Boolean): String = when {
+        pct == null -> "Заряди телефон і павербанк"
+        charging && pct >= 95 -> "🔌 Телефон заряджено ($pct%) ✓ — тепер павербанк"
+        charging -> "🔌 Телефон заряджається ($pct%) — добре, і павербанк теж заряди"
+        pct >= 90 -> "🔋 Телефон: $pct% ✓ — заряди павербанк"
+        pct >= 50 -> "🔋 Телефон: $pct% — варто дозарядити, і павербанк теж"
+        else -> "🪫 Телефон: лише $pct% — постав на зарядку зараз! І павербанк"
+    }
+
+    /** Рядки під стовпчиками статистики (тиждень чи місяць — за розміром stats). */
+    fun statsLines(stats: List<DayStat>, events: List<PowerEvt>, now: ZonedDateTime, live: Boolean): List<String> {
+        val n = stats.size
+        val month = n > 7
+        val period = if (month) "$n днів" else "тиждень"
+        val lines = mutableListOf<String>()
+        val today = stats.last()
+        if (live) {
+            if (!month && today.onMin + today.offMin > 0) {
+                lines += "Сьогодні: світло ${duration(today.onMin.toLong())} · без світла ${duration(today.offMin.toLong())}"
+            }
+            val known = stats.filter { it.onMin + it.offMin > 0 }
+            if (month && known.isNotEmpty()) {
+                lines += "Без світла за $period: ${(stats.sumOf { it.offMin } + 30) / 60} год"
+                // повна доба з даними і жодної хвилини без світла
+                val clean = known.count { it.offMin == 0 && it.date != now.toLocalDate() && it.unknownMin < 60 }
+                lines += "Днів зовсім без відключень: $clean"
+                // графік проти реальності — лише за дні, де відомі обидва
+                val both = known.filter { it.plannedOffMin != null && it.unknownMin < 60 }
+                if (both.size >= 3) {
+                    val plan = (both.sumOf { it.plannedOffMin!! } + 30) / 60
+                    val real = (both.sumOf { it.offMin } + 30) / 60
+                    lines += "За графіком мало бути без світла $plan год, насправді $real год (за ${both.size} дн.)"
+                }
+                if (known.size < n) lines += "Дані є за ${known.size} з $n дн. — решта набереться сама."
+            }
+            val longest = Stats.longestOutage(events, now.minusDays(n.toLong()), now)
+            if (longest > 0) lines += "Найдовше відключення за $period: ${duration(longest.toLong())}"
+            lines += "Дані з каналу СвітлоБота. Зелене — світло було, червоне — не було, сіре — невідомо."
+        } else {
+            if (month) {
+                val planned = stats.filter { it.date != now.toLocalDate() }.mapNotNull { it.plannedOffMin }
+                if (planned.isNotEmpty()) lines += "У середньому за графіком без світла ${duration(planned.sum().toLong() / planned.size)} на добу"
+            } else {
+                today.plannedOffMin?.let { lines += "Сьогодні за графіком без світла: ${duration(it.toLong())}" }
+            }
+            lines += "Без каналу СвітлоБота статистика рахується за графіком. Додай канал — буде реальна."
+        }
+        return lines
     }
 
     /** Скільки хвилин до наступної зміни за графіком (початок чи кінець відключення). */

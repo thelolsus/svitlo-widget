@@ -14,10 +14,11 @@ android {
 
     defaultConfig {
         applicationId = "ua.svitlo.widget"
-        minSdk = 26
+        // 21 = Android 5.0. java.time на 5–7 дає desugaring (див. compileOptions)
+        minSdk = 21
         targetSdk = 35
-        versionCode = 18
-        versionName = "8.9"
+        versionCode = 19
+        versionName = "9.0"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("boolean", "PLAY", "false")
     }
@@ -68,6 +69,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions {
         jvmTarget = "17"
@@ -79,6 +81,7 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.3")
     implementation("androidx.work:work-runtime:2.9.1")
     implementation("androidx.core:core:1.13.1")
     testImplementation("junit:junit:4.13.2")

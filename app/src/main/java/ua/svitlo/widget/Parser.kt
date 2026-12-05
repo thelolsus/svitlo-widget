@@ -365,11 +365,27 @@ object Parser {
      */
     fun classifyEmergency(text: String?, hints: List<String> = emptyList()): EmCheck {
         if (text.isNullOrBlank()) return EmCheck(Em.NO)
-        val pos = sentences(text.replace(avoidRe, "")).filter { emPosRe.containsMatchIn(it) && !emEndRe.containsMatchIn(it) }
-        if (pos.isEmpty()) return EmCheck(Em.NO)
-        val districts = pos.filter { it.contains("район", true) }
-            .flatMap { s -> districtWordRe.findAll(s).map { it.groupValues[1] } }.distinct()
-        val sentence = pos.first().take(200)
+        val all = sentences(text.replace(avoidRe, ""))
+        val posIdx = all.indices.filter { emPosRe.containsMatchIn(all[it]) && !emEndRe.containsMatchIn(all[it]) }
+        if (posIdx.isEmpty()) return EmCheck(Em.NO)
+        fun distOf(s: String) = if (s.contains("район", true)) districtWordRe.findAll(s).map { it.groupValues[1] }.toList() else emptyList()
+        // «Знеструмлено частково Білоцерківський район. Тут графіки не діють.» — район з попереднього речення.
+        // Але «…по всій області» — для всіх.
+        val everywhere = Regex("""(по\s+)?(всій|усій|всіх|усіх)\s+(області|районах|регіоні)""", RegexOption.IGNORE_CASE)
+        var anyWhole = false
+        val districts = posIdx.flatMap { i ->
+            val own = distOf(all[i])
+            when {
+                own.isNotEmpty() -> own
+                everywhere.containsMatchIn(all[i]) -> { anyWhole = true; emptyList() }
+                i > 0 && distOf(all[i - 1]).isNotEmpty() -> distOf(all[i - 1])
+                else -> { anyWhole = true; emptyList() }
+            }
+        }.distinct()
+        if (anyWhole) return EmCheck(Em.YES, all[posIdx.first()].take(200))
+        val first = posIdx.first()
+        // у пояснення — разом із реченням про район, інакше «Тут графіки не діють» незрозуміло
+        val sentence = (if (first > 0 && distOf(all[first]).isEmpty()) all[first - 1] + " " + all[first] else all[first]).take(200)
         if (districts.isEmpty()) return EmCheck(Em.YES, sentence)
         val h = hints.map { it.lowercase() }
         return when {

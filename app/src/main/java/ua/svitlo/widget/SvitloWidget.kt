@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.core.app.AlarmManagerCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -152,10 +153,10 @@ object Sched {
         Intent(ctx, SvitloWidget::class.java).setAction(action)
 
     private fun alarm(ctx: Context, atMs: Long, pi: PendingIntent) {
-        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+        val am = ctx.service<AlarmManager>() ?: return
         runCatching {
             if (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
+                AlarmManagerCompat.setExactAndAllowWhileIdle(am, AlarmManager.RTC_WAKEUP, atMs, pi)
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
             }
@@ -186,7 +187,7 @@ object Sched {
             .build()
         WorkManager.getInstance(ctx).enqueueUniqueWork(CHAIN, ExistingWorkPolicy.REPLACE, req)
 
-        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+        val am = ctx.service<AlarmManager>() ?: return
         // Дубль тієї ж перевірки будильником: на vivo/Xiaomi WorkManager у фоні часто запізнюється на 10+ хв
         val tPi = PendingIntent.getBroadcast(
             ctx, 3, widgetIntent(ctx, BaseWidget.ACTION_TICK),

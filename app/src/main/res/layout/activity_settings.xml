@@ -171,9 +171,14 @@
                 android:text="ЗАСТОСУНОК" />
 
             <Button
-                android:id="@+id/check_update"
+                android:id="@+id/add_tile"
                 style="@style/BtnSecondary"
                 android:layout_marginTop="8dp"
+                android:text="＋  Плитка «Світло» у шторку" />
+
+            <Button
+                android:id="@+id/check_update"
+                style="@style/BtnSecondary"
                 android:text="⟳  Перевірити оновлення" />
 
             <Button

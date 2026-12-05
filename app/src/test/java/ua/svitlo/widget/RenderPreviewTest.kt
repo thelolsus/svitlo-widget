@@ -39,11 +39,15 @@ class RenderPreviewTest {
     }
 
     /** Тиждень подій «є/немає світла» за схемою черги 1.1 з невеликими зсувами. */
-    private fun fakeEvents(): List<PowerEvt> {
+    private fun fakeEvents(days: Int = 7): List<PowerEvt> {
         val now = ZonedDateTime.now(KYIV)
         val out = mutableListOf<PowerEvt>()
-        for (back in 7 downTo 0) {
+        for (back in days downTo 0) {
             val day = now.toLocalDate().minusDays(back.toLong()).atStartOfDay(KYIV)
+            if (back % 6 == 4) { // кілька днів без відключень — для статистики за місяць
+                out += PowerEvt(day.toInstant().toEpochMilli(), true)
+                continue
+            }
             val shift = (back * 7) % 25
             for ((offMin, onMin) in listOf(0 to 300 + shift, 450 + shift to 930, 1080 - shift to 1440)) {
                 val off = day.plusMinutes(offMin.toLong())
@@ -216,10 +220,13 @@ class RenderPreviewTest {
         p.setRegion(RegionDef.KYIV)
         p.snapshot = snap(null, false)
         p.channel = "svitlobot_x"
-        p.addEvents(fakeEvents())
+        p.addEvents(fakeEvents(30))
         p.lastAttempt = System.currentTimeMillis()
         runCatching { androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder().build()) }
-        renderActivity(org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get(), "6_app")
+        val main = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        renderActivity(main, "6_app")
+        main.findViewById<View>(R.id.stats_m).performClick()
+        renderActivity(main, "6_app_month")
         renderActivity(org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get(), "6_settings")
     }
 

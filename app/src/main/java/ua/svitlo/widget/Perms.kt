@@ -2,8 +2,8 @@ package ua.svitlo.widget
 
 import android.app.Activity
 import android.app.AlarmManager
-import android.app.NotificationManager
 import android.content.Intent
+import androidx.core.app.NotificationManagerCompat
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -24,14 +24,13 @@ object Perms {
         runCatching { a.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    fun notificationsOn(a: Activity): Boolean =
-        a.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != false
+    fun notificationsOn(a: Activity): Boolean = NotificationManagerCompat.from(a).areNotificationsEnabled()
 
     fun list(a: Activity, s: Settings): List<Check> {
         val anyNotify = s.notifyPower || s.notifyRemind || s.notifySchedule || s.notifyEmergency
-        val pm = a.getSystemService(PowerManager::class.java)
-        val battery = pm?.isIgnoringBatteryOptimizations(a.packageName) == true
-        val am = a.getSystemService(AlarmManager::class.java)
+        // до Android 6 немає «оптимізації батареї» — нічого не заважає
+        val battery = Build.VERSION.SDK_INT < 23 || a.service<PowerManager>()?.isIgnoringBatteryOptimizations(a.packageName) == true
+        val am = a.service<AlarmManager>()
         val exact = Build.VERSION.SDK_INT < 31 || am?.canScheduleExactAlarms() != false
         return listOfNotNull(
             Check(
@@ -43,14 +42,16 @@ object Perms {
                     it.shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)
                 ) {
                     it.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
-                } else {
+                } else if (Build.VERSION.SDK_INT >= 26) {
                     external(it, Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, it.packageName))
+                } else {
+                    external(it, Intent(SysSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${it.packageName}")))
                 }
             },
             Check(
                 "Робота у фоні", "Щоб система не зупиняла оновлення віджета (особливо vivo, Xiaomi, Samsung)",
                 battery, true,
-            ) { external(it, Intent(SysSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+            ) { if (Build.VERSION.SDK_INT >= 23) external(it, Intent(SysSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
             Check(
                 "Точний час нагадувань", "Нагадування приходить рівно за стільки хвилин, скільки вибрано",
                 exact, s.notifyRemind,

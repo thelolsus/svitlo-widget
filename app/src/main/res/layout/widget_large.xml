@@ -53,6 +53,7 @@
                         android:autoSizeMaxTextSize="23sp"
                         android:autoSizeMinTextSize="14sp"
                         android:autoSizeTextType="uniform"
+                        android:textSize="18sp"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center_vertical"
                         android:maxLines="1"
@@ -88,6 +89,7 @@
                     android:autoSizeMaxTextSize="14sp"
                     android:autoSizeMinTextSize="10sp"
                     android:autoSizeTextType="uniform"
+                    android:textSize="12sp"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center_vertical"
                     android:maxLines="1" />

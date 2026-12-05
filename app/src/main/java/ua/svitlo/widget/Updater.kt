@@ -80,8 +80,10 @@ object Updater {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("updates", "Оновлення застосунку", NotificationManager.IMPORTANCE_DEFAULT))
+        if (Build.VERSION.SDK_INT >= 26) {
+            ctx.getSystemService(NotificationManager::class.java)
+                ?.createNotificationChannel(NotificationChannel("updates", "Оновлення застосунку", NotificationManager.IMPORTANCE_DEFAULT))
+        }
         val pi = PendingIntent.getActivity(
             ctx, 3,
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -109,7 +111,7 @@ object Updater {
         c.readTimeout = 60_000
         try {
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
-            val total = c.contentLengthLong
+            val total = c.contentLength.toLong() // APK ~ кілька МБ, Int вистачає (contentLengthLong — лише з Android 7)
             var done = 0L
             var last = -1
             c.inputStream.use { inp ->
@@ -139,14 +141,22 @@ object Updater {
 
     /** Відкриває системне вікно встановлення. false — спершу треба дозволити встановлення з цього застосунку. */
     fun install(act: Activity, f: File): Boolean {
-        if (!act.packageManager.canRequestPackageInstalls()) {
+        if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
             act.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             return false
         }
-        val uri = FileProvider.getUriForFile(act, "${act.packageName}.files", f)
+        val uri = if (Build.VERSION.SDK_INT >= 24) {
+            FileProvider.getUriForFile(act, "${act.packageName}.files", f)
+        } else {
+            // Android 5–6: встановлювач не вміє content://, лише file:// з місця, яке він може прочитати
+            val ext = File(act.externalCacheDir ?: act.cacheDir, "SvitloWidget.apk")
+            f.copyTo(ext, overwrite = true)
+            ext.setReadable(true, false)
+            Uri.fromFile(ext)
+        }
         act.startActivity(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")

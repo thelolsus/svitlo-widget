@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 13
+const VERSION = 14
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -355,11 +355,25 @@ const districtsIn = t => [...new Set(sentencesOf(t || "").filter(s => /райо�
 
 function classifyEmergency(text, hints) {
   if (!text) return { state: "no", districts: [] }
-  const pos = sentencesOf(text.replace(/уникнути\s+\S+\s+відключень/gi, "")).filter(s => EM_POS.test(s) && !EM_END.test(s))
-  if (!pos.length) return { state: "no", districts: [] }
-  const districts = districtsIn(pos.join("\n"))
-  const sentence = pos[0].slice(0, 200)
-  if (!districts.length) return { state: "yes", sentence, districts }
+  const all = sentencesOf(text.replace(/уникнути\s+\S+\s+відключень/gi, ""))
+  const posIdx = all.map((s, i) => i).filter(i => EM_POS.test(all[i]) && !EM_END.test(all[i]))
+  if (!posIdx.length) return { state: "no", districts: [] }
+  // «Знеструмлено частково Білоцерківський район. Тут графіки не діють.» — район з попереднього речення;
+  // «…по всій області» — для всіх
+  const EVERYWHERE = /(всій|усій|всіх|усіх)\s+(області|районах|регіоні)/i
+  let whole = false
+  const ds = []
+  for (const i of posIdx) {
+    const own = districtsIn(all[i])
+    if (own.length) ds.push(...own)
+    else if (EVERYWHERE.test(all[i])) whole = true
+    else if (i > 0 && districtsIn(all[i - 1]).length) ds.push(...districtsIn(all[i - 1]))
+    else whole = true
+  }
+  const districts = [...new Set(ds)]
+  const f = posIdx[0]
+  if (whole) return { state: "yes", sentence: all[f].slice(0, 200), districts: [] }
+  const sentence = (f > 0 && !districtsIn(all[f]).length ? all[f - 1] + " " + all[f] : all[f]).slice(0, 200)
   const h = (hints || []).map(x => x.toLowerCase())
   if (!h.length) return { state: "partial", sentence, districts }
   return { state: districts.some(d => h.includes(d.toLowerCase())) ? "yes" : "no", sentence, districts }

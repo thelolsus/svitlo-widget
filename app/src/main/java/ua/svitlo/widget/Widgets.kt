@@ -61,6 +61,9 @@ object Widgets {
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, cls))
             if (ids.isNotEmpty()) render(ctx, mgr, ids, size, refreshing)
         }
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            runCatching { android.service.quicksettings.TileService.requestListeningState(ctx, ComponentName(ctx, SvitloTile::class.java)) }
+        }
     }
 
     fun render(ctx: Context, mgr: AppWidgetManager, ids: IntArray, size: WSize, refreshing: Boolean = false) {
@@ -409,7 +412,7 @@ object Widgets {
 
     private val dayNames = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
 
-    /** Стовпчики за 7 днів: зелене — години зі світлом, червоне — без, сіре — невідомо. */
+    /** Стовпчики по днях (7 або 30): зелене — години зі світлом, червоне — без, сіре — невідомо. */
     fun week(stats: List<DayStat>, now: ZonedDateTime, t: Theme): Bitmap {
         val w = 900
         val h = 250
@@ -417,8 +420,10 @@ object Widgets {
         val c = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val n = stats.size.coerceAtLeast(1)
+        val month = n > 7
         val colW = w / n.toFloat()
-        val barW = colW * 0.56f
+        val barW = colW * (if (month) 0.7f else 0.56f)
+        val rad = minOf(10f, barW / 2)
         val top = 34f
         val bottom = h - 36f
         val full = bottom - top
@@ -429,7 +434,7 @@ object Widgets {
             val isToday = d.date == now.toLocalDate()
             // фон: уся доба
             p.color = t.track
-            c.drawRoundRect(RectF(x0, top, x0 + barW, bottom), 10f, 10f, p)
+            c.drawRoundRect(RectF(x0, top, x0 + barW, bottom), rad, rad, p)
             val (on, off, unk) = if (d.live) Triple(d.onMin, d.offMin, d.unknownMin) else {
                 val elapsed = if (isToday) now.hour * 60 + now.minute else 1440
                 val po = d.plannedOffMin ?: -1
@@ -440,17 +445,22 @@ object Widgets {
                 if (min <= 0) return
                 val hh = full * min / 1440f
                 p.color = col
-                c.drawRoundRect(RectF(x0, y - hh, x0 + barW, y), 8f, 8f, p)
+                c.drawRoundRect(RectF(x0, y - hh, x0 + barW, y), minOf(8f, rad), minOf(8f, rad), p)
                 y -= hh
             }
             seg(off, t.red)
             seg(on, t.green)
             seg(unk, (t.gray and 0x00FFFFFF) or 0x66000000)
             val known = on + off
-            if (known > 0) c.drawText("${(on + 30) / 60}г", x0 + barW / 2, top - 8f, value)
             label.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             label.color = if (isToday) t.text else t.muted
-            c.drawText(dayNames[d.date.dayOfWeek.value - 1], x0 + barW / 2, h - 8f, label)
+            if (!month) {
+                if (known > 0) c.drawText("${(on + 30) / 60}г", x0 + barW / 2, top - 8f, value)
+                c.drawText(dayNames[d.date.dayOfWeek.value - 1], x0 + barW / 2, h - 8f, label)
+            } else if ((n - 1 - i) % 5 == 0) {
+                // за місяць — число кожні 5 днів (і сьогодні), бо 30 підписів не влізуть
+                c.drawText("${d.date.dayOfMonth}", x0 + barW / 2, h - 8f, label)
+            }
         }
         return bmp
     }

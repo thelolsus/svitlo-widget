@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -22,6 +24,7 @@ object Notifier {
     private const val CH_EMERG = "emergency"
 
     fun ensureChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return // до Android 8 каналів немає
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannels(
             listOf(
@@ -127,11 +130,22 @@ object Notifier {
         val key = "${now.toLocalDate()}|${r.start}"
         if (cfg.mark("remind") == key) return
         cfg.setMark("remind", key)
+        val (pct, charging) = battery(ctx)
         post(
             ctx, CH_REMIND, 400 + pid, "⚡ Через ${Texts.duration(mins.toLong())} відключення",
-            "${cfg.name} · ${Texts.hhmm(r.start)}–${Texts.hhmm(r.end)} · заряди телефон і павербанк", pid,
+            "${cfg.name} · ${Texts.hhmm(r.start)}–${Texts.hhmm(r.end)}\n" + Texts.chargeHint(pct, charging), pid,
         )
     }
+
+    /** Заряд телефона (%, null — невідомо) і чи він зараз на зарядці. Працює на всіх версіях Android. */
+    private fun battery(ctx: Context): Pair<Int?, Boolean> = runCatching {
+        val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null to false
+        val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val pct = if (level >= 0 && scale > 0) level * 100 / scale else null
+        pct to (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
+    }.getOrDefault(null to false)
 
     private fun post(ctx: Context, ch: String, id: Int, title: String, body: String, pid: Int) {
         if (Build.VERSION.SDK_INT >= 33 &&

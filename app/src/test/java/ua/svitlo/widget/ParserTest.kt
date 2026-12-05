@@ -105,6 +105,26 @@ class ParserTest {
         assertEquals(listOf("Бучанськ", "Вишгородськ"), p.districts)
         assertEquals(Parser.Em.YES, Parser.classifyEmergency(reg, listOf("Бучанськ")).state)
         assertEquals(Parser.Em.NO, Parser.classifyEmergency(reg, listOf("Обухівськ")).state)
+
+        // ДТЕК 05.12: район в одному реченні, «не діють» — у наступному
+        val bc = "За наказом НЕК Укренерго 05.12 діють стабілізаційні відключення електроенергії.\n" +
+            "Через аварію в мережі знеструмлено частково Білоцерківський район. Тут графіки не діють."
+        val c = Parser.classifyEmergency(bc)
+        assertEquals(Parser.Em.PARTIAL, c.state)
+        assertEquals(listOf("Білоцерківськ"), c.districts)
+        assertTrue(c.sentence!!.contains("Білоцерківський район"))
+        assertEquals(Parser.Em.NO, Parser.classifyEmergency(bc, listOf("Обухівськ")).state)
+        assertEquals(Parser.Em.YES, Parser.classifyEmergency(bc, listOf("Білоцерківськ")).state)
+        val two = Parser.classifyEmergency(
+            "Через аварію в мережі знеструмлені частково Бучанський і Фастівський райони. Тут графіки не діють.",
+        )
+        assertEquals(listOf("Бучанськ", "Фастівськ"), two.districts)
+        assertEquals(Parser.Em.PARTIAL, two.state)
+        // а «по всій області» — для всіх, навіть якщо район згадано перед тим
+        assertEquals(
+            Parser.Em.YES,
+            Parser.classifyEmergency("Аварія в Бучанському районі. Через дефіцит потужності графіки не діють по всій області.").state,
+        )
         // район з постів каналу-групи («…у Бучанському районі»)
         val g = Parser.parseTelegram(res("tg_group.html"))
         assertTrue(Parser.districtsIn(g.joinToString("\n") { it.text }).contains("Бучанськ"))
@@ -375,7 +395,9 @@ class ParserTest {
         val m = Stats.mergeEvents(old, add, now)
         // однаковий стан підряд — лишається найраніший; дубль тієї ж хвилини — один
         assertEquals(listOf(PowerEvt(ms(1, 0), false), PowerEvt(ms(5, 14), true)), m)
-        assertTrue(Stats.mergeEvents(m, emptyList(), ms(30, 0)).isEmpty())
+        // історія — 40 днів (місячна статистика): через 30 днів ще є, через 46 — вже ні
+        assertEquals(2, Stats.mergeEvents(m, emptyList(), ms(30, 0)).size)
+        assertTrue(Stats.mergeEvents(m, emptyList(), ms(5, 15) + 41L * 86_400_000L).isEmpty())
     }
 
     @Test
@@ -401,10 +423,42 @@ class ParserTest {
     }
 
     @Test
+    fun chargeHintByBattery() {
+        assertTrue(Texts.chargeHint(34, false).contains("постав на зарядку"))
+        assertTrue(Texts.chargeHint(95, false).contains("✓"))
+        assertTrue(Texts.chargeHint(60, true).contains("заряджається"))
+        assertEquals("Заряди телефон і павербанк", Texts.chargeHint(null, false))
+    }
+
+    @Test
+    fun monthStats() {
+        val now = ZonedDateTime.of(2026, 12, 5, 12, 0, 0, 0, KYIV)
+        val ev = mutableListOf<PowerEvt>()
+        // 20 днів: кожен третій без відключень, решта — 4 год без світла (08:00–12:00)
+        for (back in 20 downTo 1) {
+            val d = now.toLocalDate().minusDays(back.toLong()).atStartOfDay(KYIV)
+            if (back % 3 == 0) continue
+            ev += PowerEvt(d.plusHours(8).toInstant().toEpochMilli(), false)
+            ev += PowerEvt(d.plusHours(12).toInstant().toEpochMilli(), true)
+        }
+        val stats = Stats.days(ev, emptyMap(), now, 30, live = true)
+        assertEquals(30, stats.size)
+        val lines = Texts.statsLines(stats, ev, now, live = true)
+        assertTrue(Texts.weekTitle(stats), Texts.weekTitle(stats).startsWith("Світло за 30 днів"))
+        // з 20 днів 6 кратні трьом, з першого дня даних (−20) до сьогодні
+        assertTrue(lines.joinToString("\n"), lines.any { it == "Днів зовсім без відключень: 6" })
+        assertTrue(lines.any { it.startsWith("Дані є за") })
+        assertTrue(lines.any { it.startsWith("Найдовше відключення за 30 днів: 4 год") })
+        // події старші за 40 днів відкидаються, за 30 — лишаються
+        val old = PowerEvt(now.minusDays(35).toInstant().toEpochMilli(), false)
+        assertEquals(1, Stats.mergeEvents(emptyList(), listOf(old), now.toInstant().toEpochMilli()).size)
+    }
+
+    @Test
     fun countdownTimer() {
         assertEquals(90 to "до відкл.", Texts.countdown(sched, at(6), Kind.ON))
         assertEquals(390 to "до світла", Texts.countdown(sched, at(9), Kind.OFF))
-        assertNull(Texts.countdown(sched, at(9), Kind.ON)) // за графіком відключення, але світло є — таймер ні до чого
+        assertEquals(390 to "до кінця відкл.", Texts.countdown(sched, at(9), Kind.ON)) // за графіком відключення, але світло є
         assertEquals("1:30", Widgets.timerText(90))
         assertEquals("25 хв", Widgets.timerText(25))
     }
