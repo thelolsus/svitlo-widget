@@ -22,6 +22,7 @@ object Notifier {
     private const val CH_REMIND = "remind"
     private const val CH_SCHED = "schedule"
     private const val CH_EMERG = "emergency"
+    private const val CH_STATUS = "status"
 
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return // до Android 8 каналів немає
@@ -32,6 +33,9 @@ object Notifier {
                 NotificationChannel(CH_REMIND, "Нагадування перед відключенням", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(CH_SCHED, "Новий графік", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(CH_EMERG, "Екстрені відключення", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CH_STATUS, "Стан світла (постійне)", NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(false)
+                },
             ),
         )
     }
@@ -135,6 +139,65 @@ object Notifier {
             ctx, CH_REMIND, 400 + pid, "⚡ Через ${Texts.duration(mins.toLong())} відключення",
             "${cfg.name} · ${Texts.hhmm(r.start)}–${Texts.hhmm(r.end)}\n" + Texts.chargeHint(pct, charging), pid,
         )
+    }
+
+    private const val ID_STATUS = 50
+
+    /**
+     * Постійне сповіщення «Світло є · до відкл. 1:30» (якщо ввімкнене в ⚙). Викликається після кожного
+     * перемальовування віджетів. Час до зміни тікає сам (хронометр), тож оновлювати щохвилини не треба.
+     */
+    fun status(ctx: Context) {
+        val s = Settings(ctx)
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!s.statusNotif) {
+            runCatching { nm.cancel(ID_STATUS) }
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        ensureChannels(ctx)
+        val cfg = Prefs(ctx, s.current)
+        val snap = cfg.snapshot
+        val now = ZonedDateTime.now(KYIV)
+        val ui = Texts.state(snap, now, cfg.channel.isNotBlank())
+        val cd = Texts.countdown(snap, now, ui.kind)
+        val title = if (s.profiles.size > 1) "${ui.title} · ${cfg.name}" else ui.title
+        val text = ui.next.ifBlank { ui.sub }
+        val pi = PendingIntent.getActivity(
+            ctx, 510,
+            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val b = NotificationCompat.Builder(ctx, CH_STATUS)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(title)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setColor(
+                when (ui.kind) {
+                    Kind.ON -> 0xFF22C55E.toInt()
+                    Kind.OFF -> 0xFFEF4444.toInt()
+                    Kind.UNKNOWN -> 0xFF94A3B8.toInt()
+                },
+            )
+        if (cd != null && Build.VERSION.SDK_INT >= 24) {
+            // у заголовку: «до відкл. · 1:29:41» — відлік іде сам
+            val at = now.withSecond(0).withNano(0).plusMinutes(cd.first.toLong()).toInstant().toEpochMilli()
+            b.setSubText(cd.second).setWhen(at).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            b.setContentText(text)
+        } else if (cd != null) {
+            b.setShowWhen(false).setContentText("${Widgets.timerText(cd.first)} ${cd.second} · $text")
+        } else {
+            b.setShowWhen(false).setContentText(text)
+        }
+        runCatching { nm.notify(ID_STATUS, b.build()) }
     }
 
     /** Заряд телефона (%, null — невідомо) і чи він зараз на зарядці. Працює на всіх версіях Android. */

@@ -61,9 +61,7 @@ object Widgets {
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, cls))
             if (ids.isNotEmpty()) render(ctx, mgr, ids, size, refreshing)
         }
-        if (android.os.Build.VERSION.SDK_INT >= 24) {
-            runCatching { android.service.quicksettings.TileService.requestListeningState(ctx, ComponentName(ctx, SvitloTile::class.java)) }
-        }
+        if (!refreshing) runCatching { Notifier.status(ctx) }
     }
 
     fun render(ctx: Context, mgr: AppWidgetManager, ids: IntArray, size: WSize, refreshing: Boolean = false) {

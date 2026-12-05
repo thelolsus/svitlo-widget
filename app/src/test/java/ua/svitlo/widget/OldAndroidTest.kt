@@ -48,6 +48,23 @@ class OldAndroidTest {
     }
 
     @Test
+    fun statusNotificationOnlyWhenEnabled() {
+        setup()
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val sh = org.robolectric.Shadows.shadowOf(nm)
+        Notifier.status(ctx)
+        assertEquals(0, sh.allNotifications.size) // за замовчуванням вимкнене
+        Settings(ctx).statusNotif = true
+        Notifier.status(ctx)
+        val n = sh.allNotifications.single()
+        assertTrue((n.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0)
+        assertEquals("Світло є", n.extras.getString(android.app.Notification.EXTRA_TITLE))
+        Settings(ctx).statusNotif = false
+        Notifier.status(ctx)
+        assertEquals(0, sh.allNotifications.size)
+    }
+
+    @Test
     fun notificationsWithoutChannels() {
         setup()
         Settings(ctx).notifyRemind = true

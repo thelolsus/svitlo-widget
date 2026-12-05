@@ -64,6 +64,10 @@ class Settings(ctx: Context) {
     var notifyEmergency: Boolean
         get() = sp.getBoolean("nEmerg", true)
         set(v) = sp.edit().putBoolean("nEmerg", v).apply()
+    /** Постійне сповіщення зі станом світла в шторці (за замовчуванням вимкнене). */
+    var statusNotif: Boolean
+        get() = sp.getBoolean("nStatus", false)
+        set(v) = sp.edit().putBoolean("nStatus", v).apply()
 
     // --- вигляд віджета
     var lightTheme: Boolean

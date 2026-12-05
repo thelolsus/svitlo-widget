@@ -47,40 +47,6 @@ class SettingsActivity : Activity() {
             setOnClickListener { checkUpdate() }
         }
         findViewById<Button>(R.id.faq).setOnClickListener { showFaq() }
-        findViewById<Button>(R.id.add_tile).apply {
-            visibility = if (Build.VERSION.SDK_INT >= 24) View.VISIBLE else View.GONE
-            setOnClickListener { addTile() }
-        }
-    }
-
-    /** Android 13+ сам пропонує додати плитку; на старших — підказка, як зробити це вручну. */
-    private fun addTile() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            val sbm = getSystemService(android.app.StatusBarManager::class.java)
-            if (sbm != null) {
-                sbm.requestAddTileService(
-                    ComponentName(this, SvitloTile::class.java), "Світло",
-                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat), mainExecutor,
-                ) { r ->
-                    when (r) {
-                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> toast("Плитку додано — свайпни шторку вниз")
-                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> toast("Плитка вже є в шторці")
-                        else -> {}
-                    }
-                }
-                return
-            }
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Плитка в шторці")
-            .setMessage(
-                "1. Свайпни шторку вниз двічі, щоб відкрились усі плитки.\n" +
-                    "2. Натисни ✎ (олівець / «Змінити»).\n" +
-                    "3. Знайди плитку «Світло» і перетягни її нагору.\n\n" +
-                    "На ній видно, чи є світло і скільки до зміни. Тап — відкриває застосунок.",
-            )
-            .setPositiveButton("Зрозуміло", null)
-            .show()
     }
 
     override fun onResume() {
@@ -235,6 +201,11 @@ class SettingsActivity : Activity() {
         bind(R.id.sw_remind, { s.notifyRemind }, { s.notifyRemind = it })
         bind(R.id.sw_sched, { s.notifySchedule }, { s.notifySchedule = it })
         bind(R.id.sw_emerg, { s.notifyEmergency }, { s.notifyEmergency = it })
+        bind(R.id.sw_status, { s.statusNotif }, {
+            s.statusNotif = it
+            if (it && !Perms.notificationsOn(this)) toast("Спершу дозволь сповіщення — угорі, у «Дозволах»")
+            Notifier.status(this)
+        })
         findViewById<Button>(R.id.remind_time).setOnClickListener {
             val opts = listOf(10, 15, 30, 60)
             choose("Нагадати за…", opts.map { "$it хв до відключення" }) { i ->

@@ -27,7 +27,7 @@ object Perms {
     fun notificationsOn(a: Activity): Boolean = NotificationManagerCompat.from(a).areNotificationsEnabled()
 
     fun list(a: Activity, s: Settings): List<Check> {
-        val anyNotify = s.notifyPower || s.notifyRemind || s.notifySchedule || s.notifyEmergency
+        val anyNotify = s.notifyPower || s.notifyRemind || s.notifySchedule || s.notifyEmergency || s.statusNotif
         // до Android 6 немає «оптимізації батареї» — нічого не заважає
         val battery = Build.VERSION.SDK_INT < 23 || a.service<PowerManager>()?.isIgnoringBatteryOptimizations(a.packageName) == true
         val am = a.service<AlarmManager>()

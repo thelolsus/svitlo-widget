@@ -118,6 +118,11 @@
                 android:id="@+id/sw_emerg"
                 style="@style/Sw"
                 android:text="Екстрені відключення" />
+
+            <Switch
+                android:id="@+id/sw_status"
+                style="@style/Sw"
+                android:text="Постійне сповіщення: є світло чи ні і скільки до зміни" />
         </LinearLayout>
 
         <!-- Вигляд -->
@@ -171,14 +176,9 @@
                 android:text="ЗАСТОСУНОК" />
 
             <Button
-                android:id="@+id/add_tile"
-                style="@style/BtnSecondary"
-                android:layout_marginTop="8dp"
-                android:text="＋  Плитка «Світло» у шторку" />
-
-            <Button
                 android:id="@+id/check_update"
                 style="@style/BtnSecondary"
+                android:layout_marginTop="8dp"
                 android:text="⟳  Перевірити оновлення" />
 
             <Button
