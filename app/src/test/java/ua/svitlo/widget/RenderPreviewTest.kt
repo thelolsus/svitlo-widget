@@ -66,8 +66,8 @@ class RenderPreviewTest {
         p.snapshot = s
         p.regionKey = "kyiv"
         val d = ctx.resources.displayMetrics.density
-        val w = ((if (size == WSize.SMALL) 180 else 320) * d).toInt()
-        val h = ((when (size) { WSize.SMALL -> 70; WSize.MEDIUM -> 150; WSize.LARGE -> 340 }) * d).toInt()
+        val w = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 180; else -> 320 }) * d).toInt()
+        val h = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 70; WSize.MEDIUM -> 150; WSize.LARGE -> 340 }) * d).toInt()
         val frame = FrameLayout(ctx)
         frame.setBackgroundColor(Color.rgb(40, 60, 90))
         val v: View = Widgets.build(ctx, p.pid, size).apply(ctx, frame)
@@ -102,6 +102,9 @@ class RenderPreviewTest {
         shot("8_small_on", "svitlobot_x", snap(true, false), size = WSize.SMALL)
         shot("9_small_off", "svitlobot_x", snap(false, true), size = WSize.SMALL)
         shot("10_large_live", "svitlobot_x", snap(true, false), size = WSize.LARGE)
+        shot("17_tiny_on", "svitlobot_x", snap(true, false), size = WSize.TINY)
+        shot("17_tiny_off", "svitlobot_x", snap(false, true), size = WSize.TINY)
+        shot("17_tiny_none", "", null, group = "", size = WSize.TINY)
         s.centerTimer = true
         shot("11_medium_timer", "svitlobot_x", snap(true, false))
         s.lightTheme = true
@@ -109,6 +112,7 @@ class RenderPreviewTest {
         shot("12_medium_light_timer", "svitlobot_x", snap(false, false))
         shot("13_large_light", "svitlobot_x", snap(true, true), size = WSize.LARGE)
         shot("14_small_light", "svitlobot_x", snap(true, false), size = WSize.SMALL)
+        shot("17_tiny_light", "svitlobot_x", snap(true, false), size = WSize.TINY)
         s.lightTheme = false
         s.centerTimer = false
         s.colorBg = false

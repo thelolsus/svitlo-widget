@@ -38,7 +38,15 @@ class OldAndroidTest {
         setup()
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         main.findViewById<android.view.View>(R.id.stats_m).performClick()
-        Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val set = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        // тихі години: увімкнути → вікно вибору → «Зберегти»
+        set.findViewById<android.view.View>(R.id.sw_quiet).performClick()
+        assertTrue(Settings(ctx).quiet)
+        set.findViewById<android.view.View>(R.id.quiet_time).performClick()
+        val dlg = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        assertEquals(23 * 60, Settings(ctx).quietFrom)
+        assertEquals(7 * 60, Settings(ctx).quietTo)
         for (size in WSize.values()) {
             val v = Widgets.build(ctx, 0, size).apply(ctx, FrameLayout(ctx))
             assertTrue(v.width >= 0)
@@ -79,5 +87,38 @@ class OldAndroidTest {
         val all = org.robolectric.Shadows.shadowOf(nm).allNotifications
         assertEquals(1, all.size)
         assertTrue(all[0].extras.getString(android.app.Notification.EXTRA_TEXT)!!.contains("павербанк"))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    @Config(sdk = [24, 34])
+    fun quietHoursMakeNotificationsSilent() {
+        setup()
+        val s = Settings(ctx)
+        s.notifyRemind = true
+        val now = ZonedDateTime.now(KYIV)
+        val nowMin = now.hour * 60 + now.minute
+        val start = nowMin + 20
+        if (start >= 1440 || nowMin < 2) return
+        Prefs(ctx).snapshot = Prefs(ctx).snapshot!!.copy(
+            today = DaySchedule(now.toLocalDate(), listOf(Range(start, minOf(start + 120, 1440))), "ScheduleApplies", "yasno"),
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            org.robolectric.Shadows.shadowOf(ctx as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        s.quiet = true
+        s.quietFrom = nowMin - 1
+        s.quietTo = nowMin + 10
+        Notifier.remind(ctx, 0)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val n = org.robolectric.Shadows.shadowOf(nm).allNotifications.single()
+        assertEquals(android.app.Notification.PRIORITY_LOW, n.priority)
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            // так NotificationCompat.setSilent глушить звук навіть на каналі з високою важливістю
+            assertEquals(android.app.Notification.GROUP_ALERT_SUMMARY, n.groupAlertBehavior)
+        } else {
+            assertEquals(null, n.sound)
+            assertEquals(0, n.defaults)
+        }
     }
 }

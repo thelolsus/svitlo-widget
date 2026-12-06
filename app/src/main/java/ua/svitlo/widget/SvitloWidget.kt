@@ -22,7 +22,7 @@ import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class WSize { SMALL, MEDIUM, LARGE }
+enum class WSize { TINY, SMALL, MEDIUM, LARGE }
 
 /** Спільна логіка для трьох розмірів віджета. */
 abstract class BaseWidget(private val size: WSize) : AppWidgetProvider() {
@@ -86,6 +86,9 @@ class SvitloWidget : BaseWidget(WSize.MEDIUM) {
         const val ACTION_REFRESH = BaseWidget.ACTION_REFRESH
     }
 }
+
+/** Крихітний 1×1: лише коло з таймером у центрі. */
+class SvitloWidgetTiny : BaseWidget(WSize.TINY)
 
 /** Маленький 2×1: статус і таймер. */
 class SvitloWidgetSmall : BaseWidget(WSize.SMALL)

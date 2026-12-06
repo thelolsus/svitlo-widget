@@ -50,6 +50,7 @@ data class Theme(
 object Widgets {
 
     private val providers = listOf(
+        SvitloWidgetTiny::class.java to WSize.TINY,
         SvitloWidgetSmall::class.java to WSize.SMALL,
         SvitloWidget::class.java to WSize.MEDIUM,
         SvitloWidgetLarge::class.java to WSize.LARGE,
@@ -79,6 +80,7 @@ object Widgets {
     }
 
     private fun layoutOf(size: WSize) = when (size) {
+        WSize.TINY -> R.layout.widget_tiny
         WSize.SMALL -> R.layout.widget_small
         WSize.MEDIUM -> R.layout.widget
         WSize.LARGE -> R.layout.widget_large
@@ -124,8 +126,22 @@ object Widgets {
             ctx, 0, Intent(ctx, SvitloWidget::class.java).setAction(BaseWidget.ACTION_REFRESH),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        if (size != WSize.SMALL) rv.setOnClickPendingIntent(R.id.settings, openPi)
         rv.setInt(R.id.bg, "setImageAlpha", (s.opacity.coerceIn(0, 100) * 255 / 100))
+        if (size == WSize.TINY) {
+            // 1×1: лише коло, таймер у центрі завжди. Тап — оновити (або налаштувати, якщо адреси ще немає)
+            if (!cfg.configured) {
+                rv.setImageViewResource(R.id.bg, bgOf(Kind.UNKNOWN, false, s))
+                rv.setImageViewBitmap(R.id.ring, ring(null, null, now, t, "", true, tiny = true))
+                rv.setOnClickPendingIntent(R.id.root, openPi)
+            } else {
+                val ui = Texts.state(snap, now, cfg.channel.isNotBlank())
+                rv.setImageViewResource(R.id.bg, bgOf(ui.kind, ui.emergency, s))
+                rv.setImageViewBitmap(R.id.ring, ring(snap, ui, now, t, cfg.group, true, tiny = true))
+                rv.setOnClickPendingIntent(R.id.root, refreshPi)
+            }
+            return rv
+        }
+        if (size != WSize.SMALL) rv.setOnClickPendingIntent(R.id.settings, openPi)
         rv.setTextColor(R.id.status, t.text)
         rv.setTextColor(R.id.since, t.sub)
         if (size != WSize.SMALL) rv.setTextColor(R.id.settings, t.muted)
@@ -237,7 +253,7 @@ object Widgets {
     private fun dim(c: Int) = (c and 0x00FFFFFF) or 0x59000000
 
     /** Циферблат на 24 години: 48 сегментів по 30 хв, минуле притемнене, крапка — зараз. */
-    fun ring(snap: Snapshot?, ui: UiState?, now: ZonedDateTime, t: Theme, group: String, timer: Boolean): Bitmap {
+    fun ring(snap: Snapshot?, ui: UiState?, now: ZonedDateTime, t: Theme, group: String, timer: Boolean, tiny: Boolean = false): Bitmap {
         val size = 360
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -276,7 +292,8 @@ object Widgets {
             typeface = Typeface.DEFAULT_BOLD
         }
         val tr = r - stroke / 2 - 28
-        for ((h, label) in listOf(0 to "0", 6 to "6", 12 to "12", 18 to "18")) {
+        // в 1×1 цифри годин не читаються — там лише таймер, зате більший
+        for ((h, label) in if (tiny) emptyList() else listOf(0 to "0", 6 to "6", 12 to "12", 18 to "18")) {
             val a = Math.toRadians(-90.0 + h * 15.0)
             c.drawText(label, cx + (tr * cos(a)).toFloat(), cx + (tr * sin(a)).toFloat() + 8f, tick)
         }
@@ -285,19 +302,21 @@ object Widgets {
         if (countdown != null) {
             val big = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = t.text
-                textSize = if (countdown.first >= 600) 64f else 76f
+                textSize = (if (countdown.first >= 600) 64f else 76f) * (if (tiny) 1.3f else 1f)
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val txt = if (countdown.first >= 60) "${countdown.first / 60}:%02d".format(countdown.first % 60) else "${countdown.first}хв"
-            c.drawText(txt, cx, cx + 18f, big)
+            c.drawText(txt, cx, cx + if (tiny) 24f else 18f, big)
             val lab = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = acc
-                textSize = 26f
+                textSize = if (tiny) 34f else 26f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.DEFAULT_BOLD
             }
-            c.drawText(countdown.second, cx, cx + 56f, lab)
+            // у 1×1 «до кінця відкл.» не влазить — коротше
+            val label = if (tiny && countdown.second == "до кінця відкл.") "до кінця" else countdown.second
+            c.drawText(label, cx, cx + if (tiny) 74f else 56f, lab)
         } else {
             val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 92f

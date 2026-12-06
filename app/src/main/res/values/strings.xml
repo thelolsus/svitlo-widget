@@ -3,5 +3,6 @@
     <string name="app_name">Світло віджет</string>
     <string name="widget_desc">Чи є світло і графік відключень для твоєї групи</string>
     <string name="widget_desc_small">Коротко: статус і таймер до зміни</string>
+    <string name="widget_desc_tiny">Лише коло: графік на добу і таймер у центрі</string>
     <string name="widget_desc_large">Графік на сьогодні й завтра та статистика за тиждень</string>
 </resources>

@@ -222,6 +222,9 @@ object Notifier {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val now = ZonedDateTime.now(KYIV)
+        // тихі години: сповіщення лишається в шторці, але без звуку, вібрації й спливання
+        val quiet = Settings(ctx).isQuiet(now.hour * 60 + now.minute)
         val n = NotificationCompat.Builder(ctx, ch)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
@@ -229,7 +232,8 @@ object Notifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pi)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setSilent(quiet)
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify(id, n) }
     }

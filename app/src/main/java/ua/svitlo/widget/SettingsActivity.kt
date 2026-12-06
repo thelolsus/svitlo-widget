@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.NumberPicker
 import android.widget.Toast
 import android.provider.Settings as SysSettings
 
@@ -206,6 +207,8 @@ class SettingsActivity : Activity() {
             if (it && !Perms.notificationsOn(this)) toast("Спершу дозволь сповіщення — угорі, у «Дозволах»")
             Notifier.status(this)
         })
+        bind(R.id.sw_quiet, { s.quiet }, { s.quiet = it })
+        findViewById<Button>(R.id.quiet_time).setOnClickListener { pickQuiet() }
         findViewById<Button>(R.id.remind_time).setOnClickListener {
             val opts = listOf(10, 15, 30, 60)
             choose("Нагадати за…", opts.map { "$it хв до відключення" }) { i ->
@@ -221,6 +224,97 @@ class SettingsActivity : Activity() {
             text = "Нагадувати за ${s.remindMinutes} хв"
             visibility = if (s.notifyRemind) View.VISIBLE else View.GONE
         }
+        findViewById<Button>(R.id.quiet_time).apply {
+            text = "Тихо з ${Texts.hhmm(s.quietFrom)} до ${Texts.hhmm(s.quietTo)}"
+            visibility = if (s.quiet) View.VISIBLE else View.GONE
+        }
+    }
+
+    /**
+     * Своє вікно «Тихі години»: обидва часи одразу («з» і «до»), прокрутка годин і хвилин (крок 5 хв)
+     * і підсумок унизу. Системний годинник Samsung ховав заголовок — не було видно, «з» це чи «до».
+     */
+    private fun pickQuiet() {
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val mins = (0 until 60 step 5).toList()
+        fun hourPicker(v: Int) = NumberPicker(this).apply {
+            minValue = 0
+            maxValue = 23
+            displayedValues = Array(24) { "%02d".format(it) }
+            value = v / 60
+            wrapSelectorWheel = true
+            descendantFocusability = NumberPicker.FOCUS_BLOCK_DESCENDANTS // без клавіатури
+        }
+        fun minPicker(v: Int) = NumberPicker(this).apply {
+            minValue = 0
+            maxValue = mins.size - 1
+            displayedValues = mins.map { "%02d".format(it) }.toTypedArray()
+            value = mins.indexOfFirst { it >= v % 60 }.takeIf { it >= 0 } ?: 0
+            wrapSelectorWheel = true
+            descendantFocusability = NumberPicker.FOCUS_BLOCK_DESCENDANTS
+        }
+        val fh = hourPicker(s.quietFrom); val fm = minPicker(s.quietFrom)
+        val th = hourPicker(s.quietTo); val tm = minPicker(s.quietTo)
+        fun from() = fh.value * 60 + mins[fm.value]
+        fun to() = th.value * 60 + mins[tm.value]
+        val summary = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 14f
+            setTextColor(col(R.color.muted))
+            setPadding(0, dp(8), 0, 0)
+        }
+        fun upd() {
+            val len = ((to() - from()) % 1440 + 1440) % 1440
+            summary.text = if (len == 0) "Початок і кінець однакові — тиші не буде"
+            else "Без звуку ${Texts.duration(len.toLong())}: ${Texts.hhmm(from())} → ${Texts.hhmm(to())}" +
+                if (to() <= from()) " (наступного дня)" else ""
+        }
+        listOf(fh, fm, th, tm).forEach { it.setOnValueChangedListener { _, _, _ -> upd() } }
+        fun row(label: String, h: NumberPicker, m: NumberPicker) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(TextView(this@SettingsActivity).apply {
+                text = label
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(col(R.color.text))
+            })
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(h, LinearLayout.LayoutParams(dp(56), LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(TextView(this@SettingsActivity).apply {
+                    text = ":"
+                    textSize = 22f
+                    setTextColor(col(R.color.text))
+                    setPadding(dp(4), 0, dp(4), 0)
+                })
+                addView(m, LinearLayout.LayoutParams(dp(56), LinearLayout.LayoutParams.WRAP_CONTENT))
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), 0)
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                addView(row("🌙 З", fh, fm), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(row("☀ До", th, tm), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            })
+            addView(summary)
+        }
+        upd()
+        AlertDialog.Builder(this)
+            .setTitle("Тихі години")
+            .setView(box)
+            .setPositiveButton("Зберегти") { _, _ ->
+                s.quietFrom = from()
+                s.quietTo = to()
+                updateNotifUi()
+            }
+            .setNegativeButton("Скасувати", null)
+            .show()
     }
 
     // ---------- вигляд ----------

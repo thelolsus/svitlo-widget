@@ -75,7 +75,7 @@ class PlayAssetsTest {
         p.addEvents(events())
         val d = ctx.resources.displayMetrics.density
         val w = ((if (size == WSize.SMALL) 180 else 340) * d).toInt()
-        val h = ((when (size) { WSize.SMALL -> 72; WSize.MEDIUM -> 160; WSize.LARGE -> 350 }) * d).toInt()
+        val h = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 72; WSize.MEDIUM -> 160; WSize.LARGE -> 350 }) * d).toInt()
         val frame = FrameLayout(ctx)
         val v: View = Widgets.build(ctx, p.pid, size).apply(ctx, frame)
         frame.addView(v, FrameLayout.LayoutParams(w, h))

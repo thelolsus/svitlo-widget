@@ -123,6 +123,15 @@
                 android:id="@+id/sw_status"
                 style="@style/Sw"
                 android:text="Постійне сповіщення: є світло чи ні і скільки до зміни" />
+
+            <Switch
+                android:id="@+id/sw_quiet"
+                style="@style/Sw"
+                android:text="Тихі години — сповіщення без звуку й вібрації" />
+
+            <Button
+                android:id="@+id/quiet_time"
+                style="@style/BtnSecondary" />
         </LinearLayout>
 
         <!-- Вигляд -->

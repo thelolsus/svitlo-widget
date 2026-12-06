@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -57,6 +61,7 @@ class MainActivity : Activity() {
         info = findViewById(R.id.info)
 
         findViewById<View>(R.id.profile_btn).setOnClickListener { profileMenu() }
+        findViewById<View>(R.id.prev_t).setOnClickListener { previewSize = WSize.TINY; showPreview() }
         findViewById<View>(R.id.prev_s).setOnClickListener { previewSize = WSize.SMALL; showPreview() }
         findViewById<View>(R.id.prev_m).setOnClickListener { previewSize = WSize.MEDIUM; showPreview() }
         findViewById<View>(R.id.prev_l).setOnClickListener { previewSize = WSize.LARGE; showPreview() }
@@ -67,7 +72,20 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.manual_group).setOnClickListener { manualGroup() }
         findViewById<Button>(R.id.save_channel).setOnClickListener {
             val c = cfg
-            c.channel = channel.text.toString()
+            val name = Parser.channelFrom(channel.text.toString())
+            if (name == null) {
+                toast("Це не канал. Встав посилання t.me/svitlobot_…")
+                return@setOnClickListener
+            }
+            if (name == c.channel) {
+                // той самий канал — стан не скидаємо, але перевіряємо знову (чи існує, група з постів)
+                channel.setText(name)
+                val before = c.address to c.group
+                refresh()
+                if (name.isNotBlank()) autoFromChannel(c, before.first, before.second)
+                return@setOnClickListener
+            }
+            c.channel = name
             channel.setText(c.channel)
             c.snapshot = c.snapshot?.copy(powerOn = null, since = null, tgNext = null, notice = null, volt = null, voltDay = null)
             c.setMark("power", null) // новий канал — без сповіщення про його останню подію
@@ -135,7 +153,7 @@ class MainActivity : Activity() {
                 i < profiles.size -> { s.current = profiles[i].pid; updateUi(); if (cfg.configured) refresh() }
                 i == profiles.size -> addProfile()
                 i == profiles.size + 1 -> input("Назва адреси", "напр. Дім, Батьки, Робота", cur.name, "Зберегти") {
-                    cur.name = it
+                    cur.name = Texts.cleanName(it, cur.name)
                     updateUi()
                     Widgets.renderAll(this)
                 }
@@ -155,7 +173,7 @@ class MainActivity : Activity() {
     private fun addProfile() {
         input("Нова адреса", "напр. Батьки, Робота", "", "Далі") { name ->
             val id = s.newProfile()
-            Prefs(this, id).name = name
+            Prefs(this, id).name = Texts.cleanName(name, "Адреса $id")
             s.current = id
             channel.setText("")
             updateUi()
@@ -212,9 +230,9 @@ class MainActivity : Activity() {
     private fun showPreview() {
         val d = resources.displayMetrics.density
         preview.layoutParams = preview.layoutParams.apply {
-            height = ((when (previewSize) { WSize.SMALL -> 72; WSize.MEDIUM -> 170; WSize.LARGE -> 380 }) * d).toInt()
+            height = ((when (previewSize) { WSize.TINY -> 76; WSize.SMALL -> 72; WSize.MEDIUM -> 170; WSize.LARGE -> 380 }) * d).toInt()
         }
-        for ((id, sz) in listOf(R.id.prev_s to WSize.SMALL, R.id.prev_m to WSize.MEDIUM, R.id.prev_l to WSize.LARGE)) {
+        for ((id, sz) in listOf(R.id.prev_t to WSize.TINY, R.id.prev_s to WSize.SMALL, R.id.prev_m to WSize.MEDIUM, R.id.prev_l to WSize.LARGE)) {
             findViewById<TextView>(id).apply {
                 setTextColor(if (sz == previewSize) col(R.color.text) else col(R.color.muted))
                 alpha = if (sz == previewSize) 1f else 0.7f
@@ -223,8 +241,9 @@ class MainActivity : Activity() {
         runCatching {
             preview.removeAllViews()
             val v = Widgets.build(this, s.current, previewSize).apply(this, preview)
-            if (previewSize == WSize.SMALL) {
-                preview.addView(v, FrameLayout.LayoutParams((200 * d).toInt(), FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER_HORIZONTAL))
+            if (previewSize == WSize.SMALL || previewSize == WSize.TINY) {
+                val w = if (previewSize == WSize.TINY) 76 else 200
+                preview.addView(v, FrameLayout.LayoutParams((w * d).toInt(), FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER_HORIZONTAL))
             } else {
                 preview.addView(v)
             }
@@ -356,12 +375,18 @@ class MainActivity : Activity() {
     private fun autoFromChannel(c: Prefs, addrBefore: String, groupBefore: String) {
         val channel = c.channel
         Thread {
+            var missing = false
             val found = runCatching {
                 val html = Net.get("https://t.me/s/$channel")
-                ChannelAuto.detect(html, Parser.parseTelegram(html), c.regionDef, ChannelAuto.KyivApi.live)
+                // немає такого каналу (або він закритий) — Telegram віддає сторінку «Contact @…» без стрічки
+                missing = !Parser.isChannelPage(html)
+                if (missing) null
+                else ChannelAuto.detect(html, Parser.parseTelegram(html), c.regionDef, ChannelAuto.KyivApi.live)
             }.getOrNull()
             runOnUiThread {
-                if (isFinishing || found == null || c.channel != channel) return@runOnUiThread
+                if (isFinishing || c.channel != channel) return@runOnUiThread
+                if (missing) toast("Канал @$channel не знайдено — перевір посилання")
+                if (found == null) return@runOnUiThread
                 val newAddr = found.address?.takeIf { it != addrBefore }
                 val newGroup = found.group?.takeIf { it != groupBefore }
                 if (newAddr == null && newGroup == null) return@runOnUiThread
@@ -598,7 +623,12 @@ class MainActivity : Activity() {
             }
             return
         }
-        input("Група (черга)", "напр. 1.1", cfg.group, "Зберегти") { g ->
+        input("Група (черга)", "напр. 1.1", cfg.group, "Зберегти") { raw ->
+            val g = Parser.validGroup(raw)
+            if (g == null) {
+                toast("Група — це число на кшталт 1.1 або 3.2")
+                return@input
+            }
             val c = cfg
             c.group = g
             c.address = ""
@@ -618,27 +648,75 @@ class MainActivity : Activity() {
 
     private fun share() {
         val base = Updater.linksBase()
+        val sched = "🗓  Мій графік на сьогодні й завтра — картинка"
         if (BuildConfig.PLAY) {
             // з Google Play APK не роздаємо — даємо посилання на Play і на iPhone-версію
-            choose("Кому надіслати?", listOf("🤖  Другу з Android — посилання на Google Play", "🍏  Другу з iPhone — інструкція й код для Scriptable")) { i ->
-                if (i == 0) shareText("⚡ Світло — віджет відключень світла: чи є світло, графік твоєї черги, екстрені, нагадування.\n${Updater.PLAY_URL}")
-                else shareText(ShareKit.iphone(base))
+            choose("Що надіслати?", listOf(sched, "🤖  Другу з Android — посилання на Google Play", "🍏  Другу з iPhone — інструкція й код для Scriptable")) { i ->
+                when (i) {
+                    0 -> shareSchedule()
+                    1 -> shareText("⚡ Світло — віджет відключень світла: чи є світло, графік твоєї черги, екстрені, нагадування.\n${Updater.PLAY_URL}")
+                    else -> shareText(ShareKit.iphone(base))
+                }
             }
             return
         }
         val opts = listOfNotNull(
+            sched,
             "🤖  Другу з Android — APK + інструкція",
             "🍏  Другу з iPhone — інструкція й код для Scriptable",
             "👥  Пост у групу — APK з короткою інструкцією",
             base?.let { "🔗  Лише посилання на сторінку" },
         )
-        choose("Кому надіслати?", opts) { i ->
+        choose("Що надіслати?", opts) { i ->
             when (i) {
-                0 -> shareApk(ShareKit.android(base))
-                1 -> shareText(ShareKit.iphone(base))
-                2 -> shareApk(ShareKit.groupShort(base))
+                0 -> shareSchedule()
+                1 -> shareApk(ShareKit.android(base))
+                2 -> shareText(ShareKit.iphone(base))
+                3 -> shareApk(ShareKit.groupShort(base))
                 else -> shareText("⚡ Світло — віджет відключень світла для Android та iPhone: ${ShareKit.page(base)}")
             }
+        }
+    }
+
+    /** Картинка «Сьогодні/Завтра» (як на великому віджеті) + текст з годинами — родичам у чат. */
+    private fun shareSchedule() {
+        val c = cfg
+        if (!c.configured) {
+            toast("Спершу вибери адресу")
+            return
+        }
+        val now = ZonedDateTime.now(KYIV)
+        val text = Texts.shareSchedule(c.name, c.group, c.snapshot, now, c.channel.isNotBlank())
+        try {
+            val t = Theme.LIGHT
+            val days = Widgets.days(c.snapshot, now, t)
+            val pad = 36
+            val head = 64
+            val bmp = Bitmap.createBitmap(days.width + pad * 2, days.height + pad * 2 + head, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(bmp)
+            cv.drawColor(t.card)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = t.text
+                textSize = 34f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val title = "⚡ ${c.name}" + (if (c.group.isNotBlank()) " · група ${c.group}" else "") +
+                " · " + now.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))
+            cv.drawText(title, pad.toFloat(), pad + 36f, p)
+            cv.drawBitmap(days, pad.toFloat(), (pad + head).toFloat(), null)
+            val dir = File(cacheDir, "share").apply { mkdirs() }
+            val out = File(dir, "grafik.png")
+            out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", out)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startExternal(Intent.createChooser(send, "Поділитися графіком"))
+        } catch (e: Exception) {
+            shareText(text) // картинка не вийшла — хоча б текстом
         }
     }
 
@@ -672,6 +750,7 @@ class MainActivity : Activity() {
             return
         }
         val sizes = listOf(
+            "Крихітний (1×1) — лише коло з таймером" to SvitloWidgetTiny::class.java,
             "Малий (2×1) — статус і таймер" to SvitloWidgetSmall::class.java,
             "Середній (4×2) — коло й графік" to SvitloWidget::class.java,
             "Великий (4×4) — + графік і статистика" to SvitloWidgetLarge::class.java,

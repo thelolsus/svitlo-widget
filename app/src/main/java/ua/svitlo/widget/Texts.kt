@@ -27,6 +27,52 @@ object Texts {
         return "%02d:%02d".format(m / 60, m % 60)
     }
 
+    /** Назва адреси: перший рядок, без зайвих пробілів, до 24 символів; порожня — fallback. */
+    fun cleanName(raw: String, fallback: String): String =
+        raw.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.replace(Regex("""\s+"""), " ")?.take(24)?.trim()
+            ?.ifEmpty { null } ?: fallback
+
+    /** Чи nowMin у проміжку [from, to), який може переходити через північ (23:00–07:00). */
+    fun inWindow(nowMin: Int, from: Int, to: Int): Boolean = when {
+        from == to -> false
+        from < to -> nowMin in from until to
+        else -> nowMin >= from || nowMin < to
+    }
+
+    /** Текст «Поділитися графіком»: стан зараз + сьогодні й завтра. */
+    fun shareSchedule(name: String, group: String, snap: Snapshot?, now: ZonedDateTime, live: Boolean): String = buildString {
+        append("⚡ ").append(name)
+        if (group.isNotBlank()) append(" · група ").append(group)
+        append('\n')
+        val ui = state(snap, now, live)
+        append(
+            when (ui.kind) {
+                Kind.ON -> "🟢 "
+                Kind.OFF -> "🔴 "
+                Kind.UNKNOWN -> "⚪ "
+            },
+        ).append(ui.title)
+        if (ui.next.isNotBlank()) append(" · ").append(ui.next)
+        append('\n')
+        val d = DateTimeFormatter.ofPattern("dd.MM")
+        val today = now.toLocalDate()
+        for ((label, date, day) in listOf(
+            Triple("Сьогодні", today, snap?.today?.takeIf { it.date == today }),
+            Triple("Завтра", today.plusDays(1), snap?.tomorrow?.takeIf { it.date == today.plusDays(1) }),
+        )) {
+            append('\n').append(label).append(' ').append(date.format(d)).append(": ")
+            append(
+                when {
+                    day == null -> "графік ще не опубліковано"
+                    day.ranges.isEmpty() -> statusLabel(day.status) ?: "без відключень"
+                    else -> "без світла " + day.ranges.joinToString(", ") {
+                        "${hhmm(it.start)}–${hhmm(it.end)}" + if (it.possible) " (можливо)" else ""
+                    }
+                },
+            )
+        }
+    }
+
     fun duration(d: Duration): String = duration(d.toMinutes())
 
     fun duration(minutes: Long): String {

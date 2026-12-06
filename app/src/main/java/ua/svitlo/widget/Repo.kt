@@ -68,6 +68,18 @@ class Settings(ctx: Context) {
     var statusNotif: Boolean
         get() = sp.getBoolean("nStatus", false)
         set(v) = sp.edit().putBoolean("nStatus", v).apply()
+    /** Тихі години: сповіщення приходять без звуку й вібрації. Час — хвилини від півночі. */
+    var quiet: Boolean
+        get() = sp.getBoolean("quiet", false)
+        set(v) = sp.edit().putBoolean("quiet", v).apply()
+    var quietFrom: Int
+        get() = sp.getInt("quietFrom", 23 * 60)
+        set(v) = sp.edit().putInt("quietFrom", v).apply()
+    var quietTo: Int
+        get() = sp.getInt("quietTo", 7 * 60)
+        set(v) = sp.edit().putInt("quietTo", v).apply()
+
+    fun isQuiet(nowMin: Int) = quiet && Texts.inWindow(nowMin, quietFrom, quietTo)
 
     // --- вигляд віджета
     var lightTheme: Boolean
@@ -341,7 +353,7 @@ object Repo {
         val hints = (Parser.districtsIn(cfg.address) + (msgs?.let { m -> Parser.districtsIn(m.joinToString("\n") { it.text }) } ?: emptyList())).distinct()
         if (group.isNotBlank() && reg != null) {
             if (reg.yasnoRegion != null) try {
-                val y = Parser.parseYasno(Net.get(Parser.yasnoUrl(cfg.region, cfg.dso)), group)
+                val y = Parser.parseYasno(Net.get(Parser.yasnoUrl(cfg.region, cfg.dso), ctx.cacheDir), group)
                 cands += listOfNotNull(y.first, y.second)
                 anySource = true
             } catch (e: Exception) {

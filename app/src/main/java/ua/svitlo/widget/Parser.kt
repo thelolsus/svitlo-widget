@@ -519,6 +519,26 @@ object Parser {
 
     fun normalizeGroup(g: String) = g.trim().replace(',', '.')
 
+    /** Чи це сторінка публічного каналу (а не «Contact @…» для неіснуючого/приватного). */
+    fun isChannelPage(html: String) = html.contains("tgme_channel_info")
+
+    /** Група вручну: «1.1», «12.2», «3». Інше (літери, зайві символи) — null. */
+    fun validGroup(g: String): String? = normalizeGroup(g).takeIf { Regex("""\d{1,2}(\.\d{1,2})?""").matches(it) }
+
+    private val tmeRe = Regex("""t\.me/(?:s/)?([A-Za-z][A-Za-z0-9_]{3,31})(?![A-Za-z0-9_])""")
+    private val nameRe = Regex("""@?([A-Za-z][A-Za-z0-9_]{3,31})""")
+
+    /**
+     * Назва каналу з того, що вставили в поле: посилання t.me/…, @назва або назва — навіть усередині
+     * довшого тексту. "" — поле порожнє (канал прибрати), null — це не схоже на канал.
+     */
+    fun channelFrom(text: String): String? {
+        val t = text.trim()
+        if (t.isEmpty()) return ""
+        tmeRe.find(t)?.let { return it.groupValues[1] }
+        return nameRe.matchEntire(normalizeChannel(t))?.groupValues?.get(1)
+    }
+
     fun normalizeChannel(c: String) = c.trim()
         .removePrefix("https://").removePrefix("http://")
         .removePrefix("t.me/s/").removePrefix("t.me/").removePrefix("@")

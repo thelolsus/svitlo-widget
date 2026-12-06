@@ -254,6 +254,49 @@ class ParserTest {
     private fun at(h: Int, m: Int = 0) = ZonedDateTime.of(2026, 12, 2, h, m, 0, 0, KYIV)
 
     @Test
+    fun junkInputRejected() {
+        // те, що monkey вставила з буфера в поле каналу
+        assertNull(Parser.channelFrom("єг.ф пю3Самоделка ESP32 + датчик PZEM-004T10:55-11:30\n11:30 -12:00"))
+        assertEquals("", Parser.channelFrom("   "))
+        assertEquals("svitlobot_bukova4", Parser.channelFrom("https://t.me/svitlobot_bukova4"))
+        assertEquals("svitlobot_bukova4", Parser.channelFrom("t.me/s/svitlobot_bukova4/"))
+        assertEquals("svitlobot_bukova4", Parser.channelFrom("@svitlobot_bukova4"))
+        assertEquals("svitlobot_bukova4", Parser.channelFrom("Мій канал: https://t.me/svitlobot_bukova4 — тут"))
+        assertNull(Parser.channelFrom("svitlo bot"))
+        assertEquals("1.1", Parser.validGroup(" 1,1 "))
+        assertEquals("12.2", Parser.validGroup("12.2"))
+        assertNull(Parser.validGroup("1.1щ"))
+        assertNull(Parser.validGroup(""))
+        assertEquals("Батьки", Texts.cleanName("  Батьки \nсміття", "x"))
+        assertEquals("x", Texts.cleanName(" \n ", "x"))
+        assertEquals(24, Texts.cleanName("а".repeat(100), "x").length)
+    }
+
+    @Test
+    fun quietWindowAcrossMidnight() {
+        assertTrue(Texts.inWindow(23 * 60 + 30, 23 * 60, 7 * 60))
+        assertTrue(Texts.inWindow(3 * 60, 23 * 60, 7 * 60))
+        assertFalse(Texts.inWindow(7 * 60, 23 * 60, 7 * 60))
+        assertFalse(Texts.inWindow(12 * 60, 23 * 60, 7 * 60))
+        assertTrue(Texts.inWindow(14 * 60, 13 * 60, 15 * 60))
+        assertFalse(Texts.inWindow(16 * 60, 13 * 60, 15 * 60))
+        assertFalse(Texts.inWindow(5, 600, 600))
+    }
+
+    @Test
+    fun shareScheduleText() {
+        val t = Texts.shareSchedule("Дім", "3.1", sched, at(6), live = true)
+        assertEquals(
+            "⚡ Дім · група 3.1\n🟢 Світло є · Відключення: 07:30–15:30\n\n" +
+                "Сьогодні 02.12: без світла 00:00–05:00, 07:30–15:30, 18:00–24:00\n" +
+                "Завтра 03.12: без світла 00:00–02:00",
+            t,
+        )
+        val none = Texts.shareSchedule("Дім", "", sched.copy(tomorrow = null), at(6), live = true)
+        assertTrue(none, none.endsWith("Завтра 03.12: графік ще не опубліковано"))
+    }
+
+    @Test
     fun liveState() {
         val s = Texts.state(sched, at(6), hasChannel = true)
         assertEquals(Kind.ON, s.kind)
