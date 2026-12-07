@@ -117,49 +117,102 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Сьогодні / Завтра: дві смужки, вирівняні одна під одною; час оновлення — праворуч -->
         <LinearLayout
             android:id="@+id/bottom"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tomorrow_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Завтра"
-                android:textColor="#80FFFFFF"
-                android:textSize="11sp" />
-
-            <ImageView
-                android:id="@+id/tomorrow_bar"
-                android:layout_width="0dp"
-                android:layout_height="7dp"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
-                android:contentDescription="Графік на завтра"
-                android:scaleType="fitXY" />
-
-            <TextView
-                android:id="@+id/tomorrow_none"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="#66FFFFFF"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/today_label"
+                        android:layout_width="54dp"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:text="Сьогодні"
+                        android:textColor="#80FFFFFF"
+                        android:textSize="11sp" />
+
+                    <ImageView
+                        android:id="@+id/today_bar"
+                        android:layout_width="0dp"
+                        android:layout_height="7dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:contentDescription="Графік на сьогодні"
+                        android:scaleType="fitXY" />
+
+                    <TextView
+                        android:id="@+id/today_none"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="#66FFFFFF"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tomorrow_label"
+                        android:layout_width="54dp"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:text="Завтра"
+                        android:textColor="#80FFFFFF"
+                        android:textSize="11sp" />
+
+                    <ImageView
+                        android:id="@+id/tomorrow_bar"
+                        android:layout_width="0dp"
+                        android:layout_height="7dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:contentDescription="Графік на завтра"
+                        android:scaleType="fitXY" />
+
+                    <TextView
+                        android:id="@+id/tomorrow_none"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="#66FFFFFF"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/updated"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
                 android:textColor="#66FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>

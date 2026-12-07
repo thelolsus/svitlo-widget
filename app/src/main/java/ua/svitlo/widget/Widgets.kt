@@ -209,14 +209,20 @@ object Widgets {
 
         if (size == WSize.MEDIUM) {
             rv.setViewVisibility(R.id.bottom, View.VISIBLE)
-            rv.setTextColor(R.id.tomorrow_label, t.muted)
-            rv.setTextColor(R.id.tomorrow_none, t.faint)
-            val tomorrow = snap?.tomorrow?.takeIf { it.date == now.toLocalDate().plusDays(1) }
-            val hasTomorrow = tomorrow != null && (tomorrow.ranges.isNotEmpty() || tomorrow.status == "ScheduleApplies")
-            rv.setViewVisibility(R.id.tomorrow_bar, if (hasTomorrow) View.VISIBLE else View.GONE)
-            rv.setViewVisibility(R.id.tomorrow_none, if (hasTomorrow) View.GONE else View.VISIBLE)
-            if (hasTomorrow) rv.setImageViewBitmap(R.id.tomorrow_bar, bar(tomorrow, t))
-            else rv.setTextViewText(R.id.tomorrow_none, Texts.statusLabel(tomorrow?.status) ?: "графік ще не опубліковано")
+            val today = now.toLocalDate()
+            val nowMin = now.hour * 60 + now.minute
+            for ((label, barId, noneId, day, mark) in listOf(
+                Row(R.id.today_label, R.id.today_bar, R.id.today_none, snap?.today?.takeIf { it.date == today }, nowMin),
+                Row(R.id.tomorrow_label, R.id.tomorrow_bar, R.id.tomorrow_none, snap?.tomorrow?.takeIf { it.date == today.plusDays(1) }, null),
+            )) {
+                rv.setTextColor(label, t.muted)
+                rv.setTextColor(noneId, t.faint)
+                val has = day != null && (day.ranges.isNotEmpty() || day.status == "ScheduleApplies")
+                rv.setViewVisibility(barId, if (has) View.VISIBLE else View.GONE)
+                rv.setViewVisibility(noneId, if (has) View.GONE else View.VISIBLE)
+                if (has) rv.setImageViewBitmap(barId, bar(day, t, mark))
+                else rv.setTextViewText(noneId, Texts.statusLabel(day?.status) ?: "графік ще не опубліковано")
+            }
         } else {
             rv.setViewVisibility(R.id.days, View.VISIBLE)
             rv.setImageViewBitmap(R.id.days, days(snap, now, t))
@@ -229,6 +235,8 @@ object Widgets {
         }
         return rv
     }
+
+    private data class Row(val label: Int, val bar: Int, val none: Int, val day: DaySchedule?, val nowMin: Int?)
 
     // ------------------------------------------------------------ малювання
 
@@ -352,8 +360,8 @@ object Widgets {
         return bmp
     }
 
-    /** Смужка на добу: 48 сегментів. */
-    fun bar(day: DaySchedule?, t: Theme): Bitmap {
+    /** Смужка на добу: 48 сегментів. nowMin — для «сьогодні»: минуле притемнене і позначка «зараз». */
+    fun bar(day: DaySchedule?, t: Theme, nowMin: Int? = null): Bitmap {
         val w = 720
         val h = 22
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -361,9 +369,19 @@ object Widgets {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val cell = w / 48f
         for (i in 0 until 48) {
-            p.color = slotColor(slotState(day, i), t)
+            val st = slotState(day, i)
+            var col = slotColor(st, t)
+            if (nowMin != null && (i + 1) * 30 <= nowMin && st != 0) col = dim(col)
+            p.color = col
             val gap = if (i % 2 == 1) 4f else 1.5f
             c.drawRoundRect(RectF(i * cell + 1f, 0f, (i + 1) * cell - gap, h.toFloat()), 4f, 4f, p)
+        }
+        if (nowMin != null) {
+            val x = w * nowMin / 1440f
+            p.color = t.card
+            c.drawRect(x - 4f, 0f, x + 4f, h.toFloat(), p)
+            p.color = t.dot
+            c.drawRect(x - 2f, 0f, x + 2f, h.toFloat(), p)
         }
         return bmp
     }
