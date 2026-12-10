@@ -27,6 +27,8 @@ object Parser {
 
     fun parseTelegram(html: String): List<TgMsg> =
         html.split("tgme_widget_message_wrap").drop(1).mapNotNull { part ->
+            // «канал закріпив «…»» — застаріла копія тексту на момент закріплення, не окремий пост
+            if (part.contains("service_message")) return@mapNotNull null
             val t = textRe.find(part) ?: return@mapNotNull null
             val dt = timeRe.findAll(part).lastOrNull() ?: return@mapNotNull null
             val time = try {
@@ -166,6 +168,7 @@ object Parser {
         for (m in msgs.asReversed()) {
             val t = m.text
             if (t.contains("Звіт за добу")) continue
+            if (liveRe.containsMatchIn(t)) continue // закріплений «Стан мережі» — див. liveStatus
             if (!t.contains("напруг", true) && !t.contains("нормі", true)) continue
             val raw = arrowVoltRe.find(t)?.groupValues?.get(2) ?: oneVoltRe.find(t)?.groupValues?.get(1) ?: continue
             val v = raw.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 100 } ?: continue
@@ -182,6 +185,35 @@ object Parser {
             return Volt(v, at, t.contains("не підтверджен", true))
         }
         return null
+    }
+
+    private val liveRe = Regex("""Стан мережі\s*\(оновлено о\s+(\d{1,2}):(\d{2})\)""")
+
+    /** Закріплений пост, який бот редагує: «⚡ Стан мережі (оновлено о 15:06): 🟢 Світло є / Напруга: 225 V». */
+    data class LiveStatus(val id: Int, val at: ZonedDateTime, val on: Boolean?, val volt: Volt?)
+
+    /**
+     * Бот не пише нових постів, а переписує один закріплений — тож дата поста стара, а свіжий лише час
+     * «оновлено о». Відлічуємо його від «зараз», а не від дати поста.
+     */
+    fun liveStatus(msgs: List<TgMsg>, now: ZonedDateTime): LiveStatus? {
+        val m = msgs.filter { liveRe.containsMatchIn(it.text) }.maxByOrNull { it.id } ?: return null
+        val g = liveRe.find(m.text)!!.groupValues
+        val h = g[1].toInt()
+        val mi = g[2].toInt()
+        if (h > 23 || mi > 59) return null
+        var at = now.withHour(h).withMinute(mi).withSecond(0).withNano(0)
+        if (at.isAfter(now.plusMinutes(2))) at = at.minusDays(1)
+        if (at.isBefore(m.time.minusMinutes(2))) at = m.time // не редагувався з публікації
+        val t = m.text
+        val on = when {
+            t.contains("Світла немає", true) || t.contains("🔴") -> false
+            t.contains("Світло є", true) || t.contains("🟢") -> true
+            else -> null
+        }
+        val volt = Regex("""Напруга:\s*(\d{2,3}(?:[.,]\d+)?)\s*V\b""").find(t)?.groupValues?.get(1)
+            ?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it >= 100 }?.let { Volt(it, at) }
+        return LiveStatus(m.id, at, on, volt)
     }
 
     /** «мін 217 / сер 226 / макс 232 V · поза нормою: не було» з останнього «Звіт за добу». */

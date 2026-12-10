@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 14
+const VERSION = 16
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -121,6 +121,8 @@ function htmlToText(s) {
 function parseTelegram(html) {
   const out = []
   for (const part of html.split("tgme_widget_message_wrap").slice(1)) {
+    // «канал закріпив «…»» — застаріла копія тексту на момент закріплення, не окремий пост
+    if (part.includes("service_message")) continue
     const t = /class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(part)
     const times = [...part.matchAll(/<time datetime="([^"]+)"/g)]
     if (!t || !times.length) continue
@@ -202,6 +204,7 @@ function lastVoltage(msgs) {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i], t = m.text
     if (t.includes("Звіт за добу")) continue
+    if (LIVE_RE.test(t)) continue // закріплений «Стан мережі» — див. liveStatus
     if (!/напруг|нормі/i.test(t)) continue
     const a = /(\d{2,3}(?:[.,]\d+)?)\s*→\s*(\d{2,3}(?:[.,]\d+)?)\s*V\b/.exec(t)
     const o = /(\d{2,3}(?:[.,]\d+)?)\s*V\b/.exec(t)
@@ -217,6 +220,25 @@ function lastVoltage(msgs) {
     return { v, at: at.toISOString(), u: /не підтверджен/i.test(t) }
   }
   return null
+}
+// Закріплений пост, який бот переписує: «⚡ Стан мережі (оновлено о 15:06): 🟢 Світло є / Напруга: 225 V».
+// Дата поста стара, свіжий лише час «оновлено о» — відлічуємо його від «зараз», а не від дати поста.
+const LIVE_RE = /Стан мережі\s*\(оновлено о\s+(\d{1,2}):(\d{2})\)/
+function liveStatus(msgs, now) {
+  const ms = msgs.filter(m => LIVE_RE.test(m.text))
+  if (!ms.length) return null
+  const m = ms.reduce((a, b) => (b.id > a.id ? b : a))
+  const g = LIVE_RE.exec(m.text)
+  if (+g[1] > 23 || +g[2] > 59) return null
+  let at = new Date(now)
+  at.setHours(+g[1], +g[2], 0, 0)
+  if (at - now > 2 * 60000) at = addDays(at, -1)
+  if (m.time - at > 2 * 60000) at = new Date(m.time) // не редагувався з публікації
+  const t = m.text
+  const on = /Світла немає|🔴/i.test(t) ? false : /Світло є|🟢/i.test(t) ? true : null
+  const vm = /Напруга:\s*(\d{2,3}(?:[.,]\d+)?)\s*V\b/.exec(t)
+  const v = vm ? parseFloat(vm[1].replace(",", ".")) : NaN
+  return { id: m.id, at, on, volt: v >= 100 ? { v, at: at.toISOString(), u: false } : null }
 }
 function voltReport(msgs) {
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -610,11 +632,26 @@ async function refresh() {
   let powerOn = ev ? ev.on : (cfg.channel ? prev.powerOn : null)
   let since = ev ? ev.at.toISOString() : (cfg.channel ? prev.since : null)
   let tgNext = ev ? ev.next : (cfg.channel ? prev.tgNext : null)
+  // закріплений «Стан мережі»: пост старий і з часом зникає з першої сторінки — тоді беремо його за номером
+  let live = msgs ? liveStatus(msgs, now) : null
+  let liveMsg = prev.liveMsg && prev.liveMsg.ch === cfg.channel ? prev.liveMsg : null
+  if (live) liveMsg = { ch: cfg.channel, id: live.id }
+  else if (msgs && liveMsg && !msgs.some(m => m.id === liveMsg.id)) {
+    try {
+      const page = parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${liveMsg.id + 1}`))
+      live = liveStatus(page.filter(m => m.id === liveMsg.id), now)
+      if (!live) liveMsg = null // пост видалили — більше не шукаємо
+    } catch (e) {}
+  }
+  if (live && live.on !== null && live.on !== powerOn && (!since || live.at > new Date(since))) {
+    powerOn = live.on; since = null; tgNext = null
+  }
   const todayS = pick(today, prevToday), tomorrowS = pick(ymd(addDays(now, 1)), prev.tomorrow)
   if (cfg.channel && since) {
     const scheds = Object.assign({}, prev.schedHist || {})
     for (const d of [todayS, tomorrowS]) if (d) scheds[d.date] = d.ranges
-    const beat = msgs ? lastHeartbeat(msgs) : null
+    let beat = msgs ? lastHeartbeat(msgs) : null
+    if (live && live.on === true && (!beat || live.at > beat)) beat = live.at
     const alive = beat && powerOn === true && beat > new Date(since) && now - beat < 26 * 3600000
     if (!alive && channelStale(new Date(since), now, scheds)) {
       errors.push(`Канал: останній пост про світло ${fmtTime(new Date(since), now)} — бот каналу, схоже, не працює. Показую за графіком.`)
@@ -644,6 +681,7 @@ async function refresh() {
         } catch (e) { break }
       }
     }
+    if (live && live.volt && (!volt || new Date(live.volt.at) > new Date(volt.at))) volt = live.volt
     if (prev.volt && (!volt || new Date(prev.volt.at) > new Date(volt.at))) volt = prev.volt
   }
   const snap = {
@@ -652,6 +690,7 @@ async function refresh() {
     voltScan2: prev.voltScan2 || null,
     evScan: prev.evScan || null,
     lastEvt,
+    liveMsg,
     powerOn,
     since,
     tgNext,
@@ -1054,21 +1093,29 @@ function buildWidget(snap, family) {
     text(b, updated, Font.systemFont(11), col(t.faint))
   } else {
     w.setPadding(12, 14, 10, 14)
-    topBlock(w, snap, ui, now, 96, 21)
+    topBlock(w, snap, ui, now, 88, 21)
     w.addSpacer()
-    const bottom = w.addStack()
-    bottom.centerAlignContent()
-    text(bottom, "Завтра", Font.systemFont(11), col(t.muted))
-    bottom.addSpacer(8)
-    const tm = snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null
-    if (tm && (tm.ranges.length || tm.status === "ScheduleApplies")) {
-      const b = bottom.addImage(barImage(tm, 300, 8, null))
-      b.imageSize = new Size(190, 6)
-    } else {
-      text(bottom, tm && tm.status === "EmergencyShutdowns" ? "екстрені відключення" : "графік ще не опубліковано", Font.systemFont(11), col(t.faint))
-    }
-    bottom.addSpacer()
-    text(bottom, updated, Font.systemFont(11), col(t.faint))
+    // Сьогодні / Завтра: смужки одна під одною (підписи однакової ширини), час оновлення — праворуч унизу
+    const rows = [
+      ["Сьогодні", snap.today && snap.today.date === ymd(now) ? snap.today : null, now.getHours() * 60 + now.getMinutes()],
+      ["Завтра", snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null, null],
+    ]
+    rows.forEach(([label, day, dimBefore], i) => {
+      const r = w.addStack()
+      r.centerAlignContent()
+      const l = r.addStack()
+      l.size = new Size(54, 0)
+      text(l, label, Font.systemFont(11), col(t.muted))
+      if (day && (day.ranges.length || day.status === "ScheduleApplies")) {
+        const b = r.addImage(barImage(day, 300, 8, dimBefore))
+        b.imageSize = new Size(180, 6)
+      } else {
+        text(r, day && day.status === "EmergencyShutdowns" ? "екстрені відключення" : "графік ще не опубліковано", Font.systemFont(11), col(t.faint))
+      }
+      r.addSpacer()
+      if (i === rows.length - 1) text(r, updated, Font.systemFont(11), col(t.faint))
+      else w.addSpacer(3)
+    })
   }
 
   // наступне оновлення: частіше при екстрених і перед зміною за графіком

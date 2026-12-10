@@ -284,6 +284,31 @@ class ParserTest {
     }
 
     @Test
+    fun pinnedLiveStatusEditedInPlace() {
+        fun post(id: Int, utc: String, text: String, extra: String = "") =
+            """<div class="tgme_widget_message_wrap"><div class="tgme_widget_message $extra" data-post="c/$id">""" +
+                """<div class="tgme_widget_message_text js-message_text">$text</div>""" +
+                """<time datetime="$utc" class="time"></time></div>"""
+        val html = post(22, "2026-12-09T19:47:57+00:00", "⚡ Поточний стан мережі:<br/>Напруга: 218 V<br/>Частота: 50.0 Гц") +
+            post(23, "2026-12-09T19:52:18+00:00", "🔴 21:52 Світло зникло<br/>🕓 Воно було 7хв") +
+            post(40, "2026-12-10T09:36:47+00:00", "⚡ Стан мережі (оновлено о 15:06):<br/>🟢 Світло є<br/>Напруга: 225 V<br/>Частота: 49.9 Гц") +
+            post(41, "2026-12-10T09:39:19+00:00", "СвітлоБот pinned «🔴 21:52 Світло зникло Напруга: 225 V»", "service_message")
+        val msgs = Parser.parseTelegram(html)
+        assertEquals(listOf(22, 23, 40), msgs.map { it.id }) // закріплення — не пост
+        val now = ZonedDateTime.of(2026, 12, 10, 15, 11, 0, 0, KYIV)
+        val live = Parser.liveStatus(msgs, now)!!
+        assertEquals(ZonedDateTime.of(2026, 12, 10, 15, 6, 0, 0, KYIV), live.at) // сьогодні, а не вчора
+        assertEquals(true, live.on)
+        assertEquals(225.0, live.volt!!.v, 0.01)
+        assertEquals(218.0, Parser.lastVoltage(msgs)!!.v, 0.01) // звичайні пости — як і раніше
+        // о 00:10 «оновлено о 23:58» — це вчора
+        assertEquals(LocalDate.of(2026, 12, 10), Parser.liveStatus(
+            listOf(msgs[2].copy(text = "Стан мережі (оновлено о 23:58): 🟢 Світло є")),
+            ZonedDateTime.of(2026, 12, 11, 0, 10, 0, 0, KYIV),
+        )!!.at.toLocalDate())
+    }
+
+    @Test
     fun shareScheduleText() {
         val t = Texts.shareSchedule("Дім", "3.1", sched, at(6), live = true)
         assertEquals(

@@ -439,13 +439,18 @@ object Repo {
         var liveOn = if (usePrev) prev!!.powerOn else ev?.on
         var liveSince = if (usePrev) prev!!.since else ev?.at
         var liveNext = if (usePrev) prev!!.tgNext else ev?.next
+        // Закріплений «Стан мережі», який бот переписує, — свіжіший за останню подію, якщо оновлений пізніше
+        val live = msgs?.let { liveStatusOf(cfg, channel, it, now) }
+        if (live?.on != null && live.on != liveOn && (liveSince == null || live.at.isAfter(liveSince))) {
+            liveOn = live.on; liveSince = null; liveNext = null
+        }
         // Бот каналу замовк (за графіком минули відключення, а постів немає) — віримо Yasno/ДТЕК, а не каналу
         val scheds = cfg.schedHistory.toMutableMap().apply {
             todayS?.let { put(it.date, it.ranges) }
             tomorrowS?.let { put(it.date, it.ranges) }
         }
         // пости з напругою («у нормі: 227 V», «Звіт за добу») — бот живий і світло є, навіть якщо подій давно не було
-        val beat = msgs?.let { Parser.lastHeartbeat(it) }
+        val beat = listOfNotNull(msgs?.let { Parser.lastHeartbeat(it) }, live?.at?.takeIf { live.on == true }).maxOrNull()
         val alive = beat != null && liveSince != null && beat.isAfter(liveSince) && liveOn == true &&
             Duration.between(beat, now).toHours() < 26
         val stale = channel.isNotBlank() && !alive && Parser.channelStale(liveSince, now, scheds)
@@ -466,7 +471,7 @@ object Repo {
                 cfg.setMark("voltScan2", channel)
                 volt = findOlderVolt(cfg, msgs)
             }
-            volt = listOfNotNull(volt, prev?.volt, stored).maxByOrNull { it.at }
+            volt = listOfNotNull(volt, live?.volt, prev?.volt, stored).maxByOrNull { it.at }
             volt?.let { storeVolt(cfg, channel, it) }
         }
         val snap = Snapshot(
@@ -513,6 +518,25 @@ object Repo {
             oldest = page
         }
         cfg.backfilled = true
+    }
+
+    /**
+     * Закріплений «Стан мережі». Пост старий і з часом зникає з першої сторінки t.me/s —
+     * тоді беремо його окремо за запам'ятованим номером («канал|id»).
+     */
+    private fun liveStatusOf(cfg: Prefs, channel: String, msgs: List<Parser.TgMsg>, now: ZonedDateTime): Parser.LiveStatus? {
+        Parser.liveStatus(msgs, now)?.let {
+            if (cfg.mark("liveMsg") != "$channel|${it.id}") cfg.setMark("liveMsg", "$channel|${it.id}")
+            return it
+        }
+        val p = cfg.mark("liveMsg")?.split('|') ?: return null
+        val id = p.getOrNull(1)?.toIntOrNull()?.takeIf { p[0] == channel } ?: return null
+        if (msgs.any { it.id == id }) return null // пост на сторінці, але вже не «Стан мережі»
+        val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/$channel?before=${id + 1}")) }.getOrNull()
+            ?: return null
+        val s = Parser.liveStatus(page.filter { it.id == id }, now)
+        if (s == null) cfg.setMark("liveMsg", "") // пост видалили — більше не шукаємо
+        return s
     }
 
     /** Остання відома напруга каналу: «канал|V|мс|u». Лише для цього ж каналу. */
