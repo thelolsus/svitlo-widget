@@ -446,20 +446,23 @@ object Repo {
         var liveSince = if (usePrev) prev!!.since else ev?.at
         var liveNext = if (usePrev) prev!!.tgNext else ev?.next
         // Закріплений «Стан мережі», який бот переписує, — свіжіший за останню подію, якщо оновлений пізніше
-        val live = msgs?.let { liveStatusOf(cfg, channel, it, now) }
+        var live = msgs?.let { liveStatusOf(cfg, channel, it, now) }
+        // «Канал зупинено на технічну перерву» — статусу не віримо, доки бот не напише знову
+        val pausedAt = pausedSince(cfg, channel, msgs)?.takeIf { p -> liveSince.let { it == null || p.isAfter(it) } }
+        if (pausedAt != null) {
+            live = null
+            liveOn = null; liveSince = null; liveNext = null
+        }
         if (live?.on != null && live.on != liveOn && (liveSince == null || live.at.isAfter(liveSince))) {
             liveOn = live.on; liveSince = null; liveNext = null
         }
-        // Бот каналу замовк (за графіком минули відключення, а постів немає) — віримо Yasno/ДТЕК, а не каналу
+        // Канал завис на «світла немає» (за графіком минули відключення, а постів немає) — віримо Yasno/ДТЕК.
+        // Тиша після «світло є» — не поломка: світло просто не вимикали (про паузу бот пише сам).
         val scheds = cfg.schedHistory.toMutableMap().apply {
             todayS?.let { put(it.date, it.ranges) }
             tomorrowS?.let { put(it.date, it.ranges) }
         }
-        // пости з напругою («у нормі: 227 V», «Звіт за добу») — бот живий і світло є, навіть якщо подій давно не було
-        val beat = listOfNotNull(msgs?.let { Parser.lastHeartbeat(it) }, live?.at?.takeIf { live.on == true }).maxOrNull()
-        val alive = beat != null && liveSince != null && beat.isAfter(liveSince) && liveOn == true &&
-            Duration.between(beat, now).toHours() < 26
-        val stale = channel.isNotBlank() && !alive && Parser.channelStale(liveSince, now, scheds)
+        val stale = channel.isNotBlank() && liveOn == false && Parser.channelStale(liveSince, now, scheds)
         if (stale) {
             errors += "Канал: останній пост про світло ${liveSince?.let { Texts.time(it, now) }} — бот каналу, схоже, не працює. Показую за графіком."
             liveOn = null; liveSince = null; liveNext = null
@@ -483,9 +486,11 @@ object Repo {
         val snap = Snapshot(
             volt = volt,
             voltDay = voltDay,
+            pausedAt = pausedAt,
             powerOn = liveOn,
             since = liveSince,
-            tgNext = liveNext,
+            // «Наступне планове: …» з поста стосується найближчої доби — зі старого поста не показуємо
+            tgNext = liveNext?.takeIf { liveSince != null && Duration.between(liveSince, now).toHours() < 24 },
             today = todayS,
             tomorrow = tomorrowS,
             notice = notice,
@@ -509,6 +514,19 @@ object Repo {
         cfg.rememberSchedule(snap.tomorrow, today)
         runCatching { Notifier.onUpdate(ctx, cfg, snap, now) }
         return snap
+    }
+
+    /** Відколи канал на технічній перерві (null — працює). Пам'ятаємо: у каналах-групах пост швидко зникає зі сторінки. */
+    private fun pausedSince(cfg: Prefs, channel: String, msgs: List<Parser.TgMsg>?): ZonedDateTime? {
+        if (channel.isBlank()) return null
+        val st = msgs?.let { Parser.channelState(it) }
+        if (st != null) {
+            val v = if (st.paused) "$channel|${st.at.toInstant().toEpochMilli()}" else ""
+            if (cfg.mark("paused").orEmpty() != v) cfg.setMark("paused", v)
+        }
+        val p = cfg.mark("paused").orEmpty().split('|')
+        if (p.size < 2 || p[0] != channel) return null
+        return p[1].toLongOrNull()?.let { java.time.Instant.ofEpochMilli(it).atZone(KYIV) }
     }
 
     /** Один раз гортає канал назад (до ~31 дня, до 60 сторінок), щоб одразу була статистика за місяць. */

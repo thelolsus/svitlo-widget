@@ -209,6 +209,7 @@ object Texts {
         val chip = when {
             snap.notice?.contains("ремонтні роботи", true) == true -> "⚠ Аварійні роботи"
             emergency -> "⚠ Екстрені відключення"
+            hasChannel && snap.pausedAt != null -> "⏸ Канал на паузі"
             snap.today?.status == "WaitingForSchedule" -> "⏳ Очікуємо графік"
             hasSched -> "✓ Діє графік"
             else -> "Немає графіка"

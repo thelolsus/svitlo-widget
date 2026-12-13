@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 16
+const VERSION = 17
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -100,10 +100,26 @@ const timerText = m => m >= 60 ? `${Math.floor(m / 60)}:${pad2(m % 60)}` : `${m}
 
 // ---------------------------------------------------------------- мережа
 
+// t.me деякі домашні мережі блокують через DNS — тоді беремо ті самі сторінки з telegram.me
+const TG = "https://t.me/"
+let tgMirror = false
 async function get(url, json) {
+  if (!url.startsWith(TG)) return await fetchUrl(url, json, 20)
+  const mirror = "https://telegram.me/" + url.slice(TG.length)
+  if (tgMirror) return await fetchUrl(mirror, json, 20)
+  try {
+    return await fetchUrl(url, json, config.runsInWidget ? 10 : 15)
+  } catch (e) {
+    let body
+    try { body = await fetchUrl(mirror, json, 15) } catch (e2) { throw e } // причина звичайного шляху найзрозуміліша
+    tgMirror = true
+    return body
+  }
+}
+async function fetchUrl(url, json, timeout) {
   const r = new Request(url)
   r.headers = { "User-Agent": "Mozilla/5.0 (iPhone) SvitloWidget/ios-" + VERSION, "Accept-Language": "uk" }
-  r.timeoutInterval = 20
+  r.timeoutInterval = timeout
   return json ? await r.loadJSON() : await r.loadString()
 }
 
@@ -265,7 +281,19 @@ function lastHeartbeat(msgs) {
   return null
 }
 
-// Бот каналу замовк: подій давно немає, а за графіком минули відключення — віримо Yasno/ДТЕК
+// Стан каналу за останнім постом бота: «⚠️ Канал зупинено на технічну перерву!» → пауза; знімає її
+// «✅ Роботу каналу відновлено!» або будь-який новіший пост бота. null — постів бота немає.
+function channelState(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i]
+    if (/^[^\p{L}\d]*Канал зупинено на технічну перерву/iu.test(m.text)) return { paused: true, at: m.time }
+    if (/^[^\p{L}\d]*Роботу каналу відновлено/iu.test(m.text) || m.text.search(SCHED_HEAD) >= 0 || eventOf(m) || lastHeartbeat([m])) return { paused: false, at: m.time }
+  }
+  return null
+}
+
+// Канал завис на «світла немає»: подій давно немає, а за графіком минули відключення — віримо Yasno/ДТЕК.
+// Тиша після «світло є» — не поломка: світло просто не вимикали (про паузу бот пише сам).
 function channelStale(lastAt, now, scheds) {
   if (!lastAt) return false
   const ageH = (now - lastAt) / 3600000
@@ -643,21 +671,26 @@ async function refresh() {
       if (!live) liveMsg = null // пост видалили — більше не шукаємо
     } catch (e) {}
   }
+  // технічна перерва каналу — статусу не віримо, доки бот не напише знову
+  let paused = prev.paused && prev.paused.ch === cfg.channel ? prev.paused : null
+  const chState = msgs ? channelState(msgs) : null
+  if (chState) paused = chState.paused ? { ch: cfg.channel, at: chState.at.toISOString() } : null
+  if (paused && since && new Date(since) >= new Date(paused.at)) paused = null
+  if (paused) { live = null; powerOn = null; since = null; tgNext = null }
   if (live && live.on !== null && live.on !== powerOn && (!since || live.at > new Date(since))) {
     powerOn = live.on; since = null; tgNext = null
   }
   const todayS = pick(today, prevToday), tomorrowS = pick(ymd(addDays(now, 1)), prev.tomorrow)
-  if (cfg.channel && since) {
+  if (cfg.channel && since && powerOn === false) {
     const scheds = Object.assign({}, prev.schedHist || {})
     for (const d of [todayS, tomorrowS]) if (d) scheds[d.date] = d.ranges
-    let beat = msgs ? lastHeartbeat(msgs) : null
-    if (live && live.on === true && (!beat || live.at > beat)) beat = live.at
-    const alive = beat && powerOn === true && beat > new Date(since) && now - beat < 26 * 3600000
-    if (!alive && channelStale(new Date(since), now, scheds)) {
+    if (channelStale(new Date(since), now, scheds)) {
       errors.push(`Канал: останній пост про світло ${fmtTime(new Date(since), now)} — бот каналу, схоже, не працює. Показую за графіком.`)
       powerOn = null; since = null; tgNext = null
     }
   }
+  // «Наступне планове: …» з поста стосується найближчої доби — зі старого поста не показуємо
+  if (tgNext && !(since && now - new Date(since) < 24 * 3600000)) tgNext = null
   // напруга — лише якщо канал її публікує
   let volt = null, voltDay = null
   if (cfg.channel) {
@@ -691,6 +724,7 @@ async function refresh() {
     evScan: prev.evScan || null,
     lastEvt,
     liveMsg,
+    paused,
     powerOn,
     since,
     tgNext,
@@ -752,6 +786,7 @@ function emergencyCheck(snap, now, oblName) {
     out.push(`🔌 Напруга: ${snap.volt.v} V (${st}${snap.volt.u ? ", не підтверджено" : ""}) · з ${fmtTime(new Date(snap.volt.at), now)}`)
   }
   if (snap.voltDay) out.push("За добу: " + snap.voltDay)
+  if (cfg.channel && snap.paused) out.push(`⏸ Канал на технічній перерві з ${fmtTime(new Date(snap.paused.at), now)}. Показую за графіком.`)
   const src = (snap.checked || []).join(", ")
   out.push(`перевірено ${fmtTime(new Date(snap.fetchedAt), now)}` + (src ? ` (${src})` : ""))
   return out.join("\n")
@@ -791,6 +826,7 @@ function uiState(snap, now) {
   let chip
   if (snap.notice && /ремонтні роботи/i.test(snap.notice)) chip = "⚠ Аварійні роботи"
   else if (emergency) chip = "⚠ Екстрені відключення"
+  else if (cfg.channel && snap.paused) chip = "⏸ Канал на паузі"
   else if (snap.today && snap.today.status === "WaitingForSchedule") chip = "⏳ Очікуємо графік"
   else if (hasSched) chip = "✓ Діє графік"
   else chip = "Немає графіка"

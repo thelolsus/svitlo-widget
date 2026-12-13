@@ -232,9 +232,30 @@ object Parser {
         voltRe.findAll(m.text).any { it.groupValues[1].toInt() >= 150 }
     }?.time
 
+    private val pauseRe = Regex("""^[^\p{L}\d]*Канал зупинено на технічну перерву""", RegexOption.IGNORE_CASE)
+    private val resumeRe = Regex("""^[^\p{L}\d]*Роботу каналу відновлено""", RegexOption.IGNORE_CASE)
+
+    /** Стан каналу за останнім постом бота: paused — «⚠️ Канал зупинено на технічну перерву!». */
+    data class ChannelState(val paused: Boolean, val at: ZonedDateTime)
+
     /**
-     * Бот каналу «замовк»: останній пост про світло давній, а відтоді за графіком минуло кілька відключень
-     * і жодного «Світло зникло/з'явилося». Тоді живому статусу з каналу не віримо — показуємо за Yasno/ДТЕК.
+     * Канал на паузі чи працює. Знімає паузу «✅ Роботу каналу відновлено!» або будь-який новіший пост бота
+     * (світло, графік, напруга). Чужі пости в каналах-групах не рахуються. null — постів бота немає.
+     */
+    fun channelState(msgs: List<TgMsg>): ChannelState? {
+        for (m in msgs.asReversed()) {
+            if (pauseRe.containsMatchIn(m.text)) return ChannelState(true, m.time)
+            if (resumeRe.containsMatchIn(m.text) || schedHeadRe.containsMatchIn(m.text) ||
+                lastPowerEvent(listOf(m)) != null || lastHeartbeat(listOf(m)) != null
+            ) return ChannelState(false, m.time)
+        }
+        return null
+    }
+
+    /**
+     * Канал показує «світла немає», але пост давній, а відтоді за графіком минуло кілька відключень
+     * і жодного «Світло зникло/з'явилося». Тоді йому не віримо — показуємо за Yasno/ДТЕК.
+     * Для «світло є» не застосовується: тиша означає, що світло просто не вимикали.
      * scheds — графіки по днях (історія + сьогодні/завтра).
      */
     fun channelStale(lastAt: ZonedDateTime?, now: ZonedDateTime, scheds: Map<LocalDate, List<Range>>): Boolean {

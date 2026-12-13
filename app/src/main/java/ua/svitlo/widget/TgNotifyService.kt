@@ -72,7 +72,7 @@ class TgNotifyService : NotificationListenerService() {
             if (ev != null) {
                 val prev = cfg.snapshot ?: Snapshot.EMPTY
                 if (prev.since == null || !prev.since.isAfter(ev.at)) {
-                    val snap = prev.copy(powerOn = ev.on, since = ev.at, tgNext = ev.next ?: prev.tgNext)
+                    val snap = prev.copy(powerOn = ev.on, since = ev.at, tgNext = ev.next ?: prev.tgNext, pausedAt = null)
                     cfg.snapshot = snap
                     cfg.addEvents(listOf(Repo.evtNow(ev.on, ev.at)))
                     runCatching { Notifier.onUpdate(this, cfg, snap, java.time.ZonedDateTime.now(KYIV)) }

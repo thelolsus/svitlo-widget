@@ -175,6 +175,28 @@ class ParserTest {
     }
 
     @Test
+    fun channelPause() {
+        val on = tg(k(8), "🟢 08:00 Світло з'явилося")
+        val pause = tg(k(9), "⚠️ Канал зупинено на технічну перерву!")
+        val chat = tg(k(10), "Сусіди, чому канал зупинено на технічну перерву?")
+        val resume = tg(k(11), "✅ Роботу каналу відновлено!")
+        assertNull(Parser.channelState(listOf(chat)))
+        assertEquals(Parser.ChannelState(false, k(8)), Parser.channelState(listOf(on)))
+        assertEquals(Parser.ChannelState(true, k(9)), Parser.channelState(listOf(on, pause, chat)))
+        assertEquals(false, Parser.channelState(listOf(on, pause, chat, resume))!!.paused)
+        // «відновлено» пропустили, але бот знову пише — пауза скінчилась
+        assertEquals(false, Parser.channelState(listOf(pause, tg(k(12), "🔴 12:00 Світло зникло")))!!.paused)
+
+        val snap = Snapshot(null, null, null, DaySchedule(k(9).toLocalDate(), listOf(Range(780, 990)), null, "yasno"),
+            null, null, k(14), emptyList(), pausedAt = k(9))
+        assertEquals(k(9), Snapshot.fromJson(snap.toJson())!!.pausedAt)
+        val ui = Texts.state(snap, k(14), true)
+        assertEquals("⏸ Канал на паузі", ui.scheduleChip)
+        assertEquals("Світла немає", ui.title)
+        assertEquals("✓ Діє графік", Texts.state(snap.copy(pausedAt = null), k(14), true).scheduleChip)
+    }
+
+    @Test
     fun emergencyCheckCard() {
         val snap = Snapshot(true, null, null, null, null, "Аварійні ремонтні роботи · до 11:34", k(8), emptyList(),
             why = listOf("Канал СвітлоБота, пост о 07:34: Аварійні ремонтні роботи · до 11:34"), checked = listOf("канал", "Yasno", "ДТЕК"))

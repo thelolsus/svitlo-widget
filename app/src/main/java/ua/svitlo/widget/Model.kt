@@ -42,6 +42,8 @@ data class Snapshot(
     val volt: Parser.Volt? = null,
     /** «мін 217 / сер 226 / макс 232 V · поза нормою: не було» */
     val voltDay: String? = null,
+    /** Бот написав «Канал зупинено на технічну перерву» — відколи. Живого статусу немає, показуємо за графіком. */
+    val pausedAt: ZonedDateTime? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("powerOn", powerOn ?: JSONObject.NULL)
@@ -57,6 +59,7 @@ data class Snapshot(
         put("checked", JSONArray(checked))
         put("volt", volt?.let { JSONObject().put("v", it.v).put("at", it.at.toString()).put("u", it.unconfirmed) } ?: JSONObject.NULL)
         put("voltDay", voltDay ?: JSONObject.NULL)
+        put("pausedAt", pausedAt?.toString() ?: JSONObject.NULL)
     }.toString()
 
     companion object {
@@ -83,6 +86,7 @@ data class Snapshot(
                         Parser.Volt(it.getDouble("v"), ZonedDateTime.parse(it.getString("at")), it.optBoolean("u"))
                     },
                     voltDay = o.str("voltDay"),
+                    pausedAt = o.str("pausedAt")?.let { ZonedDateTime.parse(it) },
                 )
             } catch (e: Exception) {
                 null

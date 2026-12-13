@@ -310,6 +310,13 @@ class MainActivity : Activity() {
         snap.voltDay?.let { sb.append("Напруга за добу: ").append(it).append('\n') }
         snap.notice?.let { sb.append("TG: ").append(it).append('\n') }
         snap.fetchedAt?.let { sb.append("Оновлено: ").append(Texts.time(it, now)).append('\n') }
+        if (cfg.channel.isNotBlank()) {
+            if (snap.pausedAt != null) {
+                sb.append("⏸ Канал на технічній перерві з ").append(Texts.time(snap.pausedAt, now)).append(". Показую за графіком.\n")
+            } else if (snap.powerOn == true && snap.since != null && java.time.Duration.between(snap.since, now).toHours() >= 48) {
+                sb.append("Канал: після ").append(Texts.time(snap.since, now)).append(" про відключення не писав, тож світло є.\n")
+            }
+        }
         if (snap.errors.isNotEmpty()) sb.append(snap.errors.joinToString("\n"))
         info.text = sb.toString().trim()
     }
