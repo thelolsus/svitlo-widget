@@ -225,24 +225,30 @@ class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
 }
 
 object Net {
+    val UA = "Mozilla/5.0 (Linux; Android) SvitloWidget/${BuildConfig.VERSION_NAME}"
+
+    /** GET сторінки. t.me — з обходом блокування через DNS (див. TgNet). */
+    fun get(url: String, cacheDir: File? = null): String =
+        if (url.startsWith(TgNet.PREFIX)) TgNet.get(url) else direct(url, cacheDir)
+
     /**
      * GET з кешем за ETag: якщо файл не змінився, сервер віддає 304 і нічого не качаємо.
      * Android сам просить gzip і розпаковує.
      */
-    fun get(url: String, cacheDir: File? = null): String {
+    internal fun direct(url: String, cacheDir: File? = null): String {
         val key = cacheDir?.let { File(it, "http-" + Integer.toHexString(url.hashCode())) }
         val tagFile = key?.let { File(it.path + ".etag") }
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 20_000
         c.useCaches = false
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) SvitloWidget/${BuildConfig.VERSION_NAME}")
+        c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Accept-Language", "uk,en;q=0.5")
         if (key != null && key.exists() && tagFile!!.exists()) c.setRequestProperty("If-None-Match", tagFile.readText())
         try {
             val code = c.responseCode
             if (code == 304 && key != null && key.exists()) return key.readText()
-            if (code !in 200..299) throw IOException("HTTP $code")
+            if (code !in 200..299) throw HttpError(code)
             val body = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val etag = c.getHeaderField("ETag")
             if (key != null) {
