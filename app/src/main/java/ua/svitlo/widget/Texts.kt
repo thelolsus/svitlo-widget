@@ -15,6 +15,8 @@ data class UiState(
     val next: String,
     val emergency: Boolean,
     val scheduleChip: String,
+    /** Факт розходиться з графіком (світло є, хоча мало не бути, або зникло позапланово) — підсвічуємо жовтим. */
+    val offSchedule: Boolean = false,
 )
 
 /** Текстові підписи для віджета. Без Android API — тестується на JVM. */
@@ -96,6 +98,31 @@ object Texts {
         return "з ${time(s, now)} · ${duration(Duration.between(s, now))}"
     }
 
+    /** «7 год», «7,5 год», «40 хв» — до пів години. */
+    fun hours(min: Int): String {
+        if (min < 60) return "$min хв"
+        val halves = (min + 15) / 30
+        return if (halves % 2 == 0) "${halves / 2} год" else "${halves / 2},5 год"
+    }
+
+    /**
+     * Плашка замість «✓ Діє графік»: скільки ще відключень сьогодні, а ввечері (або коли сьогодні вже все) —
+     * що буде завтра. null — сказати нічого корисного.
+     */
+    fun planChip(snap: Snapshot, now: ZonedDateTime): String? {
+        val nowMin = now.hour * 60 + now.minute
+        val today = now.toLocalDate()
+        val later = snap.today?.takeIf { it.date == today }?.ranges.orEmpty().filter { !it.possible && it.start > nowMin }
+        val tmr = snap.tomorrow?.takeIf { it.date == today.plusDays(1) && (it.ranges.isNotEmpty() || it.status == "ScheduleApplies") }
+        if (tmr != null && (later.isEmpty() || nowMin >= 16 * 60)) {
+            val rs = tmr.ranges.filter { !it.possible }
+            return if (rs.isEmpty()) "Завтра без відключень"
+            else "Завтра: ${rs.size} відкл. · ${hours(rs.sumOf { it.end - it.start })}"
+        }
+        if (later.isNotEmpty()) return "Ще сьогодні: ${later.size} відкл. · ${hours(later.sumOf { it.end - it.start })}"
+        return null
+    }
+
     /** Відрізки відключень сьогодні+завтра в абсолютних хвилинах від півночі сьогодні, злиті. */
     fun absRanges(snap: Snapshot, now: ZonedDateTime): List<Range> {
         val today = now.toLocalDate()
@@ -162,6 +189,77 @@ object Texts {
         return sb.toString()
     }
 
+    /** Помилка оновлення людською мовою: «TG: Failed to connect to t.me/127.0.0.1:443» → «Канал Telegram: мережа блокує сайт…». */
+    fun explainError(e: String): String {
+        val src = e.substringBefore(':', "").trim()
+        val name = when (src) {
+            "TG" -> "Канал Telegram"
+            "Yasno", "ДТЕК", "ЛОЕ" -> "Графік $src"
+            "Канал" -> return e
+            else -> return e
+        }
+        val d = e.substringAfter(':').lowercase()
+        val human = when {
+            "постів не знайдено" in d -> "у каналі не видно постів. Перевір, що канал публічний і посилання правильне."
+            "127.0.0.1" in d || "/0.0.0.0" in d || "/::1" in d ->
+                "мережа блокує сайт. Спробуй мобільний інтернет або інший DNS: Налаштування → Приватний DNS → dns.google."
+            "resolve host" in d || "unknownhost" in d || "no address associated" in d || "could not be found" in d ->
+                "сайт не знаходиться: немає інтернету або мережа його блокує."
+            "offline" in d || "unreachable" in d -> "немає інтернету."
+            "timeout" in d || "timed out" in d -> "сайт довго не відповідає: повільний інтернет або сайт перевантажений."
+            "http 404" in d -> if (src == "TG") "канал не знайдено. Може, його перейменували або видалили?" else "сторінку не знайдено."
+            "http 429" in d -> "забагато запитів, спробую трохи пізніше."
+            "http 5" in d -> "сайт тимчасово не працює, спробую пізніше."
+            "failed to connect" in d || "refused" in d || "could not connect" in d || "connectexception" in d || "reset" in d ->
+                "не вдалося з'єднатися: немає інтернету або сайт заблоковано."
+            "ssl" in d || "certificate" in d || "trust anchor" in d || "handshake" in d ->
+                "мережа підмінює сайт (Wi‑Fi з входом через браузер?). Спробуй іншу мережу."
+            else -> "не вдалося завантажити."
+        }
+        return "$name: $human"
+    }
+
+    /**
+     * Картка «Джерела даних»: ✓ що завантажилось, ✗ що ні і чому людською мовою, ⚠ попередження каналу.
+     * null — даних ще немає.
+     */
+    fun sourcesText(snap: Snapshot?, now: ZonedDateTime): String? {
+        if (snap == null || (snap.fetchedAt == null && snap.errors.isEmpty())) return null
+        val names = mapOf("канал" to "Канал Telegram", "Yasno" to "Графік Yasno", "ДТЕК" to "Графік ДТЕК", "ЛОЕ" to "Графік ЛОЕ")
+        val failed = snap.errors.map { it.substringBefore(':') }.toSet()
+        val lines = mutableListOf<String>()
+        for (c in snap.checked) {
+            val src = if (c == "канал") "TG" else c
+            if (src !in failed) lines += "✓ ${names[c] ?: c}"
+        }
+        for (e in snap.errors) lines += (if (e.startsWith("Канал:")) "⚠ " else "✗ ") + explainError(e)
+        snap.pausedAt?.let { lines += "⏸ Канал на технічній перерві з ${time(it, now)}" }
+        lines += snap.fetchedAt?.let { "Оновлено о ${time(it, now)}" } ?: "Ще жодного вдалого оновлення"
+        return lines.joinToString("\n")
+    }
+
+    /** Рядок на картці «Зараз»: «✓ канал · ✓ Yasno · ✗ ДТЕК · 04:47 ›». */
+    fun sourcesLine(snap: Snapshot?, now: ZonedDateTime): String {
+        if (snap?.fetchedAt == null && snap?.errors.isNullOrEmpty()) return "Ще не оновлено"
+        val short = mapOf("TG" to "канал", "канал" to "канал")
+        val failed = snap!!.errors.mapNotNull { e -> e.substringBefore(':', "").takeIf { it.isNotEmpty() && it != "Канал" } }.toSet()
+        val parts = snap.checked.filter { (if (it == "канал") "TG" else it) !in failed }.map { "✓ ${short[it] ?: it}" } +
+            failed.map { "✗ ${short[it] ?: it}" } +
+            listOfNotNull("⚠ канал".takeIf { snap.errors.any { it.startsWith("Канал:") } }, "⏸ пауза".takeIf { snap.pausedAt != null })
+        val at = snap.fetchedAt?.let { time(it, now) } ?: "—"
+        return (parts + at).joinToString(" · ") + " ›"
+    }
+
+    /** Текст вікна «Що не так» (тап по «!» на віджеті). null — помилок немає. */
+    fun problemsText(snap: Snapshot?, now: ZonedDateTime): String? {
+        if (snap == null || snap.errors.isEmpty()) return null
+        val sb = StringBuilder()
+        sb.append(snap.fetchedAt?.let { "Дані на віджеті — станом на ${time(it, now)}." } ?: "Даних ще немає.").append("\n\n")
+        snap.errors.forEach { sb.append("• ").append(explainError(it)).append('\n') }
+        sb.append("\nТехнічно:\n").append(snap.errors.joinToString("\n"))
+        return sb.toString()
+    }
+
     fun isEmergency(snap: Snapshot?): Boolean =
         snap != null && (snap.today?.status == "EmergencyShutdowns" || snap.notice != null)
 
@@ -195,7 +293,7 @@ object Texts {
         val repairUntil = snap.notice?.let { untilRe.find(it)?.groupValues?.get(1) }
         val next = when {
             live && kind == Kind.OFF && repairUntil != null -> "Аварійні роботи · орієнтовно до $repairUntil"
-            live && kind == Kind.ON && cur != null -> "За графіком відключено до ${hhmm(cur.end)}"
+            live && kind == Kind.ON && cur != null -> "Хоча за графіком немає до ${hhmm(cur.end)}"
             live && kind == Kind.ON && up != null -> "Відключення: ${span(up)}"
             live && kind == Kind.OFF && cur != null -> "За графіком увімкнуть о ${hhmm(cur.end)}"
             live && kind == Kind.OFF && up != null -> "Позапланово. Далі: ${span(up)}"
@@ -211,10 +309,11 @@ object Texts {
             emergency -> "⚠ Екстрені відключення"
             hasChannel && snap.pausedAt != null -> "⏸ Канал на паузі"
             snap.today?.status == "WaitingForSchedule" -> "⏳ Очікуємо графік"
-            hasSched -> "✓ Діє графік"
+            hasSched -> planChip(snap, now) ?: "✓ Діє графік"
             else -> "Немає графіка"
         }
-        return UiState(kind, live, title, sub, next, emergency, chip)
+        val offSchedule = live && !emergency && ((kind == Kind.ON && cur != null && !cur.possible) || (kind == Kind.OFF && cur == null))
+        return UiState(kind, live, title, sub, next, emergency, chip, offSchedule)
     }
 
     /** Таймер для кола/маленького віджета: (хвилини, підпис) або null, коли рахувати нема до чого. */
@@ -234,7 +333,7 @@ object Texts {
 
     /** Коротка форма рядка «далі» для маленького віджета. */
     fun compact(next: String): String = next
-        .replace("За графіком відключено до", "графік: відкл. до")
+        .replace("Хоча за графіком немає до", "графік: немає до")
         .replace("За графіком увімкнуть о", "увімкнуть о")
         .replace("Позапланово. Далі:", "далі:")
         .replace("Відключення:", "відкл.")

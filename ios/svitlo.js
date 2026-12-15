@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 17
+const VERSION = 18
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -765,6 +765,33 @@ function absRanges(snap, now) {
   return out
 }
 
+// Помилка оновлення людською мовою — для «Що не так»
+function explainError(e) {
+  const i = e.indexOf(":"), src = i > 0 ? e.slice(0, i).trim() : ""
+  const name = src === "TG" ? "Канал Telegram" : ["Yasno", "ДТЕК", "ЛОЕ"].includes(src) ? "Графік " + src : null
+  if (!name) return e
+  const d = e.slice(i + 1).toLowerCase()
+  const has = (...w) => w.some(x => d.includes(x))
+  let h
+  if (has("постів не знайдено")) h = "у каналі не видно постів. Перевір, що канал публічний і посилання правильне."
+  else if (has("127.0.0.1", "/0.0.0.0", "/::1")) h = "мережа блокує сайт. Спробуй мобільний інтернет або VPN."
+  else if (has("resolve host", "unknownhost", "no address associated", "could not be found")) h = "сайт не знаходиться: немає інтернету або мережа його блокує."
+  else if (has("offline", "unreachable")) h = "немає інтернету."
+  else if (has("timeout", "timed out")) h = "сайт довго не відповідає: повільний інтернет або сайт перевантажений."
+  else if (has("http 404")) h = src === "TG" ? "канал не знайдено. Може, його перейменували або видалили?" : "сторінку не знайдено."
+  else if (has("http 429")) h = "забагато запитів, спробую трохи пізніше."
+  else if (has("http 5")) h = "сайт тимчасово не працює, спробую пізніше."
+  else if (has("failed to connect", "refused", "could not connect", "connection was lost", "reset")) h = "не вдалося з'єднатися: немає інтернету або сайт заблоковано."
+  else if (has("ssl", "certificate", "secure connection")) h = "мережа підмінює сайт (Wi‑Fi з входом через браузер?). Спробуй іншу мережу."
+  else h = "не вдалося завантажити."
+  return `${name}: ${h}`
+}
+function problemsText(snap, now) {
+  if (!snap || !(snap.errors || []).length) return null
+  return (snap.fetchedAt ? `Дані на віджеті — станом на ${fmtTime(new Date(snap.fetchedAt), now)}.` : "Даних ще немає.") + "\n\n" +
+    snap.errors.map(e => "• " + explainError(e)).join("\n") + "\n\nТехнічно:\n" + snap.errors.join("\n")
+}
+
 const isEmergency = s => !!s && ((s.today && s.today.status === "EmergencyShutdowns") || !!s.notice)
 
 // «Екстрені: звідки це» — щоб можна було перевірити джерело
@@ -792,6 +819,27 @@ function emergencyCheck(snap, now, oblName) {
   return out.join("\n")
 }
 
+// «7 год», «7,5 год», «40 хв» — до пів години
+function hoursText(min) {
+  if (min < 60) return `${min} хв`
+  const h = Math.floor((min + 15) / 30)
+  return h % 2 ? `${(h - 1) / 2},5 год` : `${h / 2} год`
+}
+// Плашка замість «✓ Діє графік»: скільки ще відключень сьогодні, а ввечері (або коли сьогодні вже все) — що завтра
+function planChip(snap, now) {
+  const nowMin = now.getHours() * 60 + now.getMinutes()
+  const later = (snap.today && snap.today.date === ymd(now) ? snap.today.ranges : []).filter(r => !r.p && r.s > nowMin)
+  const t = snap.tomorrow
+  const tmr = t && t.date === ymd(addDays(now, 1)) && (t.ranges.length || t.status === "ScheduleApplies") ? t : null
+  const sum = rs => hoursText(rs.reduce((a, r) => a + r.e - r.s, 0))
+  if (tmr && (!later.length || nowMin >= 16 * 60)) {
+    const rs = tmr.ranges.filter(r => !r.p)
+    return rs.length ? `Завтра: ${rs.length} відкл. · ${sum(rs)}` : "Завтра без відключень"
+  }
+  if (later.length) return `Ще сьогодні: ${later.length} відкл. · ${sum(later)}`
+  return null
+}
+
 function uiState(snap, now) {
   const nowMin = now.getHours() * 60 + now.getMinutes()
   const ranges = absRanges(snap, now)
@@ -813,7 +861,7 @@ function uiState(snap, now) {
   let next
   const repairUntil = snap.notice && (/до\s*(\d{1,2}:\d{2})/.exec(snap.notice) || [])[1]
   if (live && kind === "off" && repairUntil) next = `Аварійні роботи · орієнтовно до ${repairUntil}`
-  else if (live && kind === "on" && cur) next = `За графіком відключено до ${hhmm(cur.e)}`
+  else if (live && kind === "on" && cur) next = `Хоча за графіком немає до ${hhmm(cur.e)}`
   else if (live && kind === "on" && up) next = `Відключення: ${span(up)}`
   else if (live && kind === "off" && cur) next = `За графіком увімкнуть о ${hhmm(cur.e)}`
   else if (live && kind === "off" && up) next = `Позапланово. Далі: ${span(up)}`
@@ -828,7 +876,7 @@ function uiState(snap, now) {
   else if (emergency) chip = "⚠ Екстрені відключення"
   else if (cfg.channel && snap.paused) chip = "⏸ Канал на паузі"
   else if (snap.today && snap.today.status === "WaitingForSchedule") chip = "⏳ Очікуємо графік"
-  else if (hasSched) chip = "✓ Діє графік"
+  else if (hasSched) chip = planChip(snap, now) || "✓ Діє графік"
   else chip = "Немає графіка"
   const boundary = ranges.flatMap(r => [r.s, r.e]).filter(m => m > nowMin).sort((a, b) => a - b)[0]
   // таймер: до світла (коли за графіком вимкнено) або до відключення
@@ -837,7 +885,9 @@ function uiState(snap, now) {
   let countdown = null
   if (kind === "off" && hcur) countdown = { m: hcur.e - nowMin, label: "до світла" }
   else if (kind === "on" && !hcur) { const u = hard.find(r => r.s > nowMin); if (u) countdown = { m: u.s - nowMin, label: "до відкл." } }
-  return { kind, live, title, sub, next, emergency, chip, countdown, minsToBoundary: boundary == null ? null : boundary - nowMin }
+  // факт розходиться з графіком — підсвічуємо жовтим
+  const offSchedule = live && !emergency && ((kind === "on" && cur && !cur.p) || (kind === "off" && !cur))
+  return { kind, live, title, sub, next, emergency, chip, countdown, offSchedule, minsToBoundary: boundary == null ? null : boundary - nowMin }
 }
 
 // ---------------------------------------------------------------- малювання
@@ -925,12 +975,23 @@ function ringImage(snap, ui, now, size) {
     }
   }
   if (snap) {
-    const p = pt(rOut - stroke / 2, nowMin / 4)
-    const rr = stroke * 0.75
+    // «зараз» — коротка риска поперек кільця (з темною обвідкою, щоб видно на будь-якому кольорі)
+    const ang = (nowMin / 4 - 90) * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang)
+    const r0 = rIn - stroke * 0.25, r1 = rOut + 1
+    const bar = (hw) => {
+      const p = new Path()
+      p.addLines([
+        new Point(c + r0 * ca - hw * sa, c + r0 * sa + hw * ca), new Point(c + r1 * ca - hw * sa, c + r1 * sa + hw * ca),
+        new Point(c + r1 * ca + hw * sa, c + r1 * sa - hw * ca), new Point(c + r0 * ca + hw * sa, c + r0 * sa - hw * ca),
+      ])
+      p.closeSubpath()
+      dc.addPath(p)
+      dc.fillPath()
+    }
     dc.setFillColor(new Color(t.card))
-    dc.fillEllipse(new Rect(p.x - rr, p.y - rr, rr * 2, rr * 2))
+    bar(stroke * 0.26)
     dc.setFillColor(new Color(t.dot))
-    dc.fillEllipse(new Rect(p.x - rr * 0.65, p.y - rr * 0.65, rr * 1.3, rr * 1.3))
+    bar(stroke * 0.14)
   }
   return dc.getImage()
 }
@@ -1024,7 +1085,7 @@ function chip(stack, ui, size) {
   text(c, ui.chip, Font.semiboldSystemFont(size), ui.emergency ? new Color(app.look.light ? "#B91C1C" : "#FFD4D4") : col(T().sub))
 }
 
-const compact = s => s.replace("За графіком відключено до", "графік: відкл. до").replace("За графіком увімкнуть о", "увімкнуть о")
+const compact = s => s.replace("Хоча за графіком немає до", "графік: немає до").replace("За графіком увімкнуть о", "увімкнуть о")
   .replace("Позапланово. Далі:", "далі:").replace("Відключення:", "відкл.").replace("Сьогодні без відключень", "без відключень")
 
 function topBlock(w, snap, ui, now, ringSize, titleSize) {
@@ -1041,7 +1102,7 @@ function topBlock(w, snap, ui, now, ringSize, titleSize) {
   text(c, multi ? `${ui.title} · ${cfg.name}` : ui.title, Font.boldSystemFont(titleSize), new Color(t.text))
   text(c, [ui.sub, voltLabel(snap)].filter(Boolean).join(" · "), Font.systemFont(12), col(t.sub))
   c.addSpacer(4)
-  text(c, ui.next, Font.semiboldSystemFont(13), acc)
+  text(c, ui.next, Font.semiboldSystemFont(13), ui.offSchedule ? new Color(t.amber) : acc)
   c.addSpacer(6)
   chip(c, ui, 11)
   row.addSpacer()
@@ -1080,7 +1141,7 @@ function buildWidget(snap, family) {
 
   w.backgroundGradient = background(ui)
   const f = snap.fetchedAt ? new Date(snap.fetchedAt) : null
-  const updated = f ? "⟳ " + fmtTime(f, now) : "⟳"
+  const updated = (f ? "⟳ " + fmtTime(f, now) : "⟳") + ((snap.errors || []).length ? " !" : "")
 
   if (family === "small") {
     w.setPadding(12, 12, 10, 12)
@@ -1152,6 +1213,19 @@ function buildWidget(snap, family) {
       if (i === rows.length - 1) text(r, updated, Font.systemFont(11), col(t.faint))
       else w.addSpacer(3)
     })
+    // години під смужками: 00 / 06 / 12 / 18 — кожна з початку своєї чверті доби
+    if (rows.some(([, d]) => d && (d.ranges.length || d.status === "ScheduleApplies"))) {
+      w.addSpacer(1)
+      const tr = w.addStack()
+      tr.addSpacer(54)
+      for (const h of ["00", "06", "12", "18"]) {
+        const c = tr.addStack()
+        c.size = new Size(45, 0)
+        text(c, h, Font.systemFont(8), col(t.faint))
+        c.addSpacer()
+      }
+      tr.addSpacer()
+    }
   }
 
   // наступне оновлення: частіше при екстрених і перед зміною за графіком
@@ -1700,9 +1774,26 @@ const IOS_FAQ = [
   "Немає каналу СвітлоБота, а графік зараз не діє. Додай канал свого будинку з карти svitlobot.in.ua/map.",
 ].join("\n")
 
+// «Написати автору»: Telegram автора, а опис проблеми — у буфер, щоб лише вставити в чат
+const AUTHOR_TG = "rx8_n"
+function writeAuthor(problem) {
+  Pasteboard.copy(`Світло (iPhone) ${VERSION}` + (problem ? "\n\n" + problem : ""))
+  Safari.open(`https://t.me/${AUTHOR_TG}`)
+}
+
 async function menu() {
   const upd = await selfUpdate()
   if (upd) await info(`Скрипт оновлено до версії ${upd}. Запусти його ще раз.`)
+  // на віджеті «!» — одразу пояснюємо, що не так
+  const problems = problemsText(readJson(cachePath(cfg.id), null), new Date())
+  const pick = problems ? await choose("Що не так", ["Повторити", "✈ Написати автору", "Далі"], problems) : null
+  if (pick === 1) writeAuthor(problems)
+  if (pick === 0) {
+    const { snap, prev } = await refresh()
+    try { await notifications(snap, prev) } catch (e) {}
+    writeJson(cachePath(cfg.id), snap)
+    await info(problemsText(snap, new Date()) || "Готово, усе оновилося ✓")
+  }
   while (true) {
     const reg = regionByKey(cfg.regionKey)
     const msg = [
@@ -1723,6 +1814,7 @@ async function menu() {
       "Карта СвітлоБота",
       "Поділитися з другом (Android / iPhone)",
       "Нюанси й питання",
+      "✈ Написати автору (@rx8_n)",
       "⚠ Екстрені й напруга: перевірити зараз",
     ], msg)
     if (i == null) return
@@ -1746,7 +1838,8 @@ async function menu() {
       if (i === 8) Safari.open("https://svitlobot.in.ua/map")
       if (i === 9) await shareMenu()
       if (i === 10) await info(IOS_FAQ)
-      if (i === 11) {
+      if (i === 11) writeAuthor(problemsText(readJson(cachePath(cfg.id), null), new Date()))
+      if (i === 12) {
         const { snap, prev } = await refresh()
         await notifications(snap, prev)
         writeJson(cachePath(cfg.id), snap)

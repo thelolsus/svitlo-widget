@@ -29,6 +29,7 @@ class SettingsActivity : Activity() {
         setContentView(R.layout.activity_settings)
         s = Settings(this)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
+        findViewById<View>(R.id.home_edit).setOnClickListener { startActivity(Intent(this, HomeActivity::class.java)) }
 
         findViewById<Button>(R.id.notif_access).setOnClickListener { openNotifAccess() }
         findViewById<Button>(R.id.interval).setOnClickListener {
@@ -48,10 +49,15 @@ class SettingsActivity : Activity() {
             setOnClickListener { checkUpdate() }
         }
         findViewById<Button>(R.id.faq).setOnClickListener { showFaq() }
+        findViewById<Button>(R.id.contact).setOnClickListener {
+            val c = Prefs(this, s.current)
+            Contact.write(this, c.snapshot?.let { snap -> snap.errors.takeIf { it.isNotEmpty() }?.joinToString("\n") })
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        showHome()
         showPerms()
         updateLive()
         updateNotifUi()
@@ -323,7 +329,11 @@ class SettingsActivity : Activity() {
         val theme = findViewById<Button>(R.id.theme_btn)
         val opacity = findViewById<Button>(R.id.opacity_btn)
         fun texts() {
-            theme.text = if (s.lightTheme) "☀ Світла тема" else "🌙 Темна тема"
+            theme.text = when (s.themeMode) {
+                "light" -> "☀ Світла тема"
+                "dark" -> "🌙 Темна тема"
+                else -> "🌗 Як у системі"
+            }
             opacity.text = "Фон: ${s.opacity}%"
         }
         fun changed() {
@@ -331,7 +341,11 @@ class SettingsActivity : Activity() {
             Widgets.renderAll(this)
             showPreview()
         }
-        theme.setOnClickListener { s.lightTheme = !s.lightTheme; changed() }
+        // по колу: темна → світла → як у системі
+        theme.setOnClickListener {
+            s.themeMode = when (s.themeMode) { "dark" -> "light"; "light" -> "auto"; else -> "dark" }
+            changed()
+        }
         opacity.setOnClickListener {
             val opts = listOf(100, 90, 75, 60, 40, 20)
             choose("Непрозорість фону", opts.map { "$it%" }) { i -> s.opacity = opts[i]; changed() }
@@ -391,6 +405,23 @@ class SettingsActivity : Activity() {
     private fun startExternal(i: Intent) {
         runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { toast("Не вдалося відкрити") }
+    }
+
+    /** Картка «Мій будинок»: коротко, що вибрано. */
+    private fun showHome() {
+        val c = Prefs(this, s.current)
+        val r = c.regionDef
+        findViewById<TextView>(R.id.home_label).text = "МІЙ БУДИНОК · ${c.name.uppercase()}"
+        findViewById<TextView>(R.id.home_address).text = when {
+            c.address.isNotBlank() -> c.address
+            r != null -> r.title
+            else -> "Адресу ще не вибрано"
+        }
+        findViewById<TextView>(R.id.home_info).text = listOfNotNull(
+            r?.title?.takeIf { c.address.isNotBlank() },
+            c.group.takeIf { it.isNotBlank() }?.let { "група $it" },
+            if (c.channel.isNotBlank()) "канал ${c.channelTitle.ifBlank { c.channel }}" else "без каналу СвітлоБота",
+        ).joinToString(" · ")
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()

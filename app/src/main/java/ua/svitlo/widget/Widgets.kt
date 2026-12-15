@@ -186,7 +186,7 @@ object Widgets {
 
         rv.setTextViewText(R.id.since, listOfNotNull(ui.sub.ifEmpty { null }, Texts.voltLabel(snap, short = true)).joinToString(" · "))
         rv.setTextViewText(R.id.next, ui.next)
-        rv.setTextColor(R.id.next, acc)
+        rv.setTextColor(R.id.next, if (ui.offSchedule) t.amber else acc)
         rv.setViewVisibility(R.id.chip, if (ui.scheduleChip.isEmpty()) View.GONE else View.VISIBLE)
         rv.setTextViewText(R.id.chip, ui.scheduleChip)
         rv.setInt(
@@ -205,12 +205,25 @@ object Widgets {
             else -> "⟳"
         }
         rv.setTextViewText(R.id.updated, if (Updater.available(ctx) != null) "⬆ $upd" else upd)
+        // «!» — тап відкриває «Що не так» із причиною, інакше — як увесь віджет (оновити)
+        rv.setOnClickPendingIntent(
+            R.id.updated,
+            if (!refreshing && snap?.errors?.isNotEmpty() == true) PendingIntent.getActivity(
+                ctx, 30 + pid,
+                Intent(ctx, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_PROFILE, pid)
+                    .putExtra(MainActivity.EXTRA_PROBLEMS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ) else refreshPi,
+        )
         rv.setTextColor(R.id.updated, t.faint)
 
         if (size == WSize.MEDIUM) {
             rv.setViewVisibility(R.id.bottom, View.VISIBLE)
             val today = now.toLocalDate()
             val nowMin = now.hour * 60 + now.minute
+            var anyBar = false
             for ((label, barId, noneId, day, mark) in listOf(
                 Row(R.id.today_label, R.id.today_bar, R.id.today_none, snap?.today?.takeIf { it.date == today }, nowMin),
                 Row(R.id.tomorrow_label, R.id.tomorrow_bar, R.id.tomorrow_none, snap?.tomorrow?.takeIf { it.date == today.plusDays(1) }, null),
@@ -222,7 +235,10 @@ object Widgets {
                 rv.setViewVisibility(noneId, if (has) View.GONE else View.VISIBLE)
                 if (has) rv.setImageViewBitmap(barId, bar(day, t, mark))
                 else rv.setTextViewText(noneId, Texts.statusLabel(day?.status) ?: "графік ще не опубліковано")
+                anyBar = anyBar || has
             }
+            rv.setViewVisibility(R.id.ticks, if (anyBar) View.VISIBLE else View.GONE)
+            for (id in listOf(R.id.tick0, R.id.tick1, R.id.tick2, R.id.tick3)) rv.setTextColor(id, t.faint)
         } else {
             rv.setViewVisibility(R.id.days, View.VISIBLE)
             rv.setImageViewBitmap(R.id.days, days(snap, now, t))
@@ -348,14 +364,19 @@ object Widgets {
         }
 
         if (snap != null) {
+            // «зараз» — коротка риска поперек кільця (з темною обвідкою, щоб видно на будь-якому кольорі)
             val a = Math.toRadians(-90.0 + nowMin / 4.0)
-            val px = cx + (r * cos(a)).toFloat()
-            val py = cx + (r * sin(a)).toFloat()
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val ca = cos(a).toFloat()
+            val sa = sin(a).toFloat()
+            val r0 = r - stroke / 2 - 7
+            val r1 = r + stroke / 2 + 4
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
             p.color = t.card
-            c.drawCircle(px, py, 19f, p)
+            p.strokeWidth = 15f
+            c.drawLine(cx + r0 * ca, cx + r0 * sa, cx + r1 * ca, cx + r1 * sa, p)
             p.color = t.dot
-            c.drawCircle(px, py, 13f, p)
+            p.strokeWidth = 8f
+            c.drawLine(cx + r0 * ca, cx + r0 * sa, cx + r1 * ca, cx + r1 * sa, p)
         }
         return bmp
     }

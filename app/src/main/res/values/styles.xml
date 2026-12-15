@@ -77,6 +77,11 @@
         <item name="android:textColor">#0B1016</item>
     </style>
 
+    <style name="BtnTelegram" parent="BtnBase">
+        <item name="android:background">@drawable/btn_telegram</item>
+        <item name="android:textColor">#FFFFFF</item>
+    </style>
+
     <style name="BtnSecondary" parent="BtnBase">
         <item name="android:background">@drawable/btn_secondary</item>
         <item name="android:textColor">@color/text</item>

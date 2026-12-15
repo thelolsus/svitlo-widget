@@ -13,7 +13,7 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 
 /** Загальні налаштування застосунку (не залежать від адреси). */
-class Settings(ctx: Context) {
+class Settings(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val legacy = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
 
@@ -82,9 +82,24 @@ class Settings(ctx: Context) {
     fun isQuiet(nowMin: Int) = quiet && Texts.inWindow(nowMin, quietFrom, quietTo)
 
     // --- вигляд віджета
+    /** Тема віджета: "dark" (типово), "light", "auto" — як у системі. Раніше була лише галочка «світла». */
+    var themeMode: String
+        get() = sp.getString("themeMode", null) ?: if (sp.getBoolean("light", false)) "light" else "dark"
+        set(v) = sp.edit().putString("themeMode", v).apply()
+
+    /** Система зараз у темному режимі. До Android 10 системної теми немає — тоді темна, як було завжди. */
+    val systemDark: Boolean
+        get() = android.os.Build.VERSION.SDK_INT < 29 ||
+            (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
     var lightTheme: Boolean
-        get() = sp.getBoolean("light", false)
-        set(v) = sp.edit().putBoolean("light", v).apply()
+        get() = when (themeMode) {
+            "light" -> true
+            "dark" -> false
+            else -> !systemDark
+        }
+        set(v) { themeMode = if (v) "light" else "dark" }
     /** Непрозорість фону, %. */
     var opacity: Int
         get() = sp.getInt("opacity", 95)

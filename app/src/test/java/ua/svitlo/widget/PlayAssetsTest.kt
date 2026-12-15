@@ -75,7 +75,7 @@ class PlayAssetsTest {
         p.addEvents(events())
         val d = ctx.resources.displayMetrics.density
         val w = ((if (size == WSize.SMALL) 180 else 340) * d).toInt()
-        val h = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 72; WSize.MEDIUM -> 160; WSize.LARGE -> 350 }) * d).toInt()
+        val h = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 72; WSize.MEDIUM -> 178; WSize.LARGE -> 370 }) * d).toInt()
         val frame = FrameLayout(ctx)
         val v: View = Widgets.build(ctx, p.pid, size).apply(ctx, frame)
         frame.addView(v, FrameLayout.LayoutParams(w, h))
@@ -87,8 +87,8 @@ class PlayAssetsTest {
     }
 
     private fun bg(c: Canvas, w: Int, h: Int) {
-        val p = Paint().apply { shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.rgb(20, 40, 70), Color.rgb(8, 12, 20), Shader.TileMode.CLAMP) }
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        // чорний фон — як чорні шпалери на телефоні
+        c.drawColor(Color.BLACK)
     }
 
     private fun text(c: Canvas, s: String, x: Float, y: Float, w: Int, size: Float, color: Int, bold: Boolean = false, center: Boolean = true): Float {

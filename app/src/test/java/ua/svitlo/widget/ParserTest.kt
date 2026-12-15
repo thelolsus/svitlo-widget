@@ -175,6 +175,38 @@ class ParserTest {
     }
 
     @Test
+    fun problemsExplained() {
+        assertEquals("Канал Telegram: мережа блокує сайт. Спробуй мобільний інтернет або інший DNS: Налаштування → Приватний DNS → dns.google.",
+            Texts.explainError("TG: Failed to connect to t.me/127.0.0.1:443"))
+        assertEquals("Графік Yasno: сайт довго не відповідає: повільний інтернет або сайт перевантажений.", Texts.explainError("Yasno: timeout"))
+        assertEquals("Графік ДТЕК: сайт тимчасово не працює, спробую пізніше.", Texts.explainError("ДТЕК: HTTP 502"))
+        assertEquals("Канал Telegram: сайт не знаходиться: немає інтернету або мережа його блокує.",
+            Texts.explainError("TG: Unable to resolve host \"t.me\": No address associated with hostname"))
+        val stale = "Канал: останній пост про світло 09.12 12:14 — бот каналу, схоже, не працює. Показую за графіком."
+        assertEquals(stale, Texts.explainError(stale))
+        assertNull(Texts.problemsText(Snapshot.EMPTY, k(12)))
+        val t = Texts.problemsText(Snapshot.EMPTY.copy(fetchedAt = k(10, 46), errors = listOf("TG: Failed to connect to t.me/127.0.0.1:443")), k(15))!!
+        assertTrue(t, t.startsWith("Дані на віджеті — станом на 10:46.\n\n• Канал Telegram: мережа блокує"))
+        assertTrue(t.endsWith("Технічно:\nTG: Failed to connect to t.me/127.0.0.1:443"))
+    }
+
+    @Test
+    fun sourcesCard() {
+        assertNull(Texts.sourcesText(null, k(12)))
+        val s = Snapshot.EMPTY.copy(fetchedAt = k(15, 5), checked = listOf("канал", "Yasno"),
+            errors = listOf("ДТЕК: timeout", "Канал: останній пост про світло 09.12 12:14 — бот каналу, схоже, не працює. Показую за графіком."))
+        assertEquals(
+            "✓ Канал Telegram\n✓ Графік Yasno\n✗ Графік ДТЕК: сайт довго не відповідає: повільний інтернет або сайт перевантажений.\n" +
+                "⚠ Канал: останній пост про світло 09.12 12:14 — бот каналу, схоже, не працює. Показую за графіком.\nОновлено о 15:05",
+            Texts.sourcesText(s, k(16)),
+        )
+        // канал є в checked, але постів не знайдено — лише ✗
+        val e = Texts.sourcesText(s.copy(errors = listOf("TG: постів не знайдено (канал публічний?)")), k(16))!!
+        assertFalse(e, e.contains("✓ Канал"))
+        assertTrue(e, e.contains("✗ Канал Telegram: у каналі не видно постів"))
+    }
+
+    @Test
     fun channelPause() {
         val on = tg(k(8), "🟢 08:00 Світло з'явилося")
         val pause = tg(k(9), "⚠️ Канал зупинено на технічну перерву!")
@@ -350,7 +382,12 @@ class ParserTest {
         assertTrue(s.live)
         assertEquals("з 01.12 23:50 · 6 год 10 хв", s.sub)
         assertEquals("Відключення: 07:30–15:30", s.next)
-        assertEquals("✓ Діє графік", s.scheduleChip)
+        assertEquals("Ще сьогодні: 2 відкл. · 14 год", s.scheduleChip)
+        assertEquals("Завтра: 1 відкл. · 2 год", Texts.state(sched, at(16), true).scheduleChip)
+        assertEquals("Завтра без відключень", Texts.state(sched.copy(tomorrow = sched.tomorrow!!.copy(ranges = emptyList())), at(19), true).scheduleChip)
+        assertEquals("✓ Діє графік", Texts.state(sched.copy(tomorrow = null), at(19), true).scheduleChip)
+        assertEquals("7,5 год", Texts.hours(450))
+        assertEquals("40 хв", Texts.hours(40))
         assertEquals("Відключення: 18:00–02:00", Texts.state(sched, at(16), true).next)
         assertEquals("За графіком увімкнуть о 15:30", Texts.state(sched.copy(powerOn = false), at(9), true).next)
         assertEquals(sched, Snapshot.fromJson(sched.toJson()))

@@ -135,10 +135,14 @@ object Notifier {
         if (cfg.mark("remind") == key) return
         cfg.setMark("remind", key)
         val (pct, charging) = battery(ctx)
-        post(
-            ctx, CH_REMIND, 400 + pid, "⚡ Через ${Texts.duration(mins.toLong())} відключення",
-            "${cfg.name} · ${Texts.hhmm(r.start)}–${Texts.hhmm(r.end)}\n" + Texts.chargeHint(pct, charging), pid,
-        )
+        val body = "${cfg.name} · ${Texts.hhmm(r.start)}–${Texts.hhmm(r.end)}\n" + Texts.chargeHint(pct, charging)
+        if (Build.VERSION.SDK_INT >= 24) {
+            // відлік «до відключення» тікає в сповіщенні сам; коли світло вимкнуть — сповіщення зникне
+            val at = now.withSecond(0).withNano(0).plusMinutes(mins.toLong()).toInstant().toEpochMilli()
+            post(ctx, CH_REMIND, 400 + pid, "⚡ Відключення о ${Texts.hhmm(r.start)}", body, pid, countdownTo = at)
+        } else {
+            post(ctx, CH_REMIND, 400 + pid, "⚡ Через ${Texts.duration(mins.toLong())} відключення", body, pid)
+        }
     }
 
     private const val ID_STATUS = 50
@@ -210,7 +214,8 @@ object Notifier {
         pct to (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
     }.getOrDefault(null to false)
 
-    private fun post(ctx: Context, ch: String, id: Int, title: String, body: String, pid: Int) {
+    /** countdownTo — момент (мс), до якого в сповіщенні тікає зворотний відлік; після нього сповіщення прибирається. */
+    private fun post(ctx: Context, ch: String, id: Int, title: String, body: String, pid: Int, countdownTo: Long? = null) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -225,7 +230,7 @@ object Notifier {
         val now = ZonedDateTime.now(KYIV)
         // тихі години: сповіщення лишається в шторці, але без звуку, вібрації й спливання
         val quiet = Settings(ctx).isQuiet(now.hour * 60 + now.minute)
-        val n = NotificationCompat.Builder(ctx, ch)
+        val nb = NotificationCompat.Builder(ctx, ch)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(body)
@@ -234,7 +239,11 @@ object Notifier {
             .setAutoCancel(true)
             .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setSilent(quiet)
-            .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(id, n) }
+        if (countdownTo != null) {
+            nb.setWhen(countdownTo).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+                .setSubText("до відключення")
+                .setTimeoutAfter((countdownTo - System.currentTimeMillis() + 60_000).coerceAtLeast(60_000))
+        }
+        runCatching { NotificationManagerCompat.from(ctx).notify(id, nb.build()) }
     }
 }

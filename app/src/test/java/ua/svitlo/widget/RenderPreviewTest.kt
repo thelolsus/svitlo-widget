@@ -90,6 +90,12 @@ class RenderPreviewTest {
         val now = ZonedDateTime.now(KYIV)
         shot("6_voltage_ok", "svitlobot_x", snap(true, false).copy(volt = Parser.Volt(226.0, now.minusHours(2))))
         shot("6_voltage_low", "svitlobot_x", snap(true, false).copy(volt = Parser.Volt(205.3, now.minusMinutes(5))))
+        // світло є, хоча за графіком немає; світло зникло позапланово
+        val nm = now.hour * 60 + now.minute
+        val around = DaySchedule(now.toLocalDate(), listOf(Range(maxOf(0, nm - 60), minOf(1440, nm + 90))), "ScheduleApplies", "yasno")
+        val later = DaySchedule(now.toLocalDate(), listOf(Range(minOf(1380, nm + 120), 1440)), "ScheduleApplies", "yasno")
+        shot("7_on_despite_schedule", "svitlobot_x", snap(true, false).copy(today = around, volt = Parser.Volt(213.0, now)))
+        shot("7_off_unplanned", "svitlobot_x", snap(false, false).copy(today = later))
         shot("6_voltage_small", "svitlobot_x", snap(true, false).copy(volt = Parser.Volt(205.3, now.minusHours(2))), size = WSize.SMALL)
     }
 
@@ -222,7 +228,7 @@ class RenderPreviewTest {
         p.group = "1.1"
         p.address = "бул. Бикова Леоніда, 4"
         p.setRegion(RegionDef.KYIV)
-        p.snapshot = snap(null, false)
+        p.snapshot = snap(null, false).copy(checked = listOf("канал", "Yasno"), errors = listOf("ДТЕК: timeout"))
         p.channel = "svitlobot_x"
         p.addEvents(fakeEvents(30))
         p.lastAttempt = System.currentTimeMillis()
@@ -232,6 +238,7 @@ class RenderPreviewTest {
         main.findViewById<View>(R.id.stats_m).performClick()
         renderActivity(main, "6_app_month")
         renderActivity(org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get(), "6_settings")
+        renderActivity(org.robolectric.Robolectric.buildActivity(HomeActivity::class.java).setup().get(), "6_home")
     }
 
     private fun renderActivity(act: android.app.Activity, name: String) {
