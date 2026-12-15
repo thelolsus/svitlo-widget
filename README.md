@@ -13,10 +13,10 @@
 
 | | | |
 |:-:|:-:|:-:|
-| <img src="screenshots/1_status.png" width="260" alt="Чи є світло"> | <img src="screenshots/2_sizes.png" width="260" alt="Розміри віджета"> | <img src="screenshots/3_emergency.png" width="260" alt="Екстрені відключення"> |
-| Чи є світло | Малий і великий віджет | Екстрені відключення |
-| <img src="screenshots/4_app.png" width="260" alt="Головний екран"> | <img src="screenshots/5_app_stats.png" width="260" alt="Канал і статистика"> | <img src="screenshots/6_settings.png" width="260" alt="Налаштування"> |
-| Головний екран | Канал СвітлоБота і статистика | ⚙ Налаштування |
+| <img src="screenshots/1_status.png" width="260" alt="Чи є світло"> | <img src="screenshots/2_sizes.png" width="260" alt="Розміри віджета"> | <img src="screenshots/3_now.png" width="260" alt="Застосунок: Зараз"> |
+| Чи є світло | 1×1, малий і великий віджет | Застосунок: «Зараз» |
+| <img src="screenshots/4_sources.png" width="260" alt="Джерела даних і статистика"> | <img src="screenshots/5_settings.png" width="260" alt="Налаштування"> | <img src="screenshots/6_look.png" width="260" alt="Вигляд віджета"> |
+| Статистика і джерела даних | ⚙ Мій будинок і дозволи | Вигляд віджета |
 
 Дані: канал [СвітлоБота](https://svitlobot.in.ua/map) твого будинку (живий статус), Yasno, ДТЕК (через [outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)), Львівобленерго.
 
