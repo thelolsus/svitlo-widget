@@ -30,7 +30,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="⚡ Світло"
+                    android:text="Світло"
                     android:textColor="@color/text"
                     android:textSize="28sp" />
 
@@ -47,6 +47,7 @@
                 android:id="@+id/profile_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/btn_secondary"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
@@ -66,7 +67,6 @@
                 android:background="@drawable/btn_secondary"
                 android:contentDescription="Налаштування"
                 android:gravity="center"
-                android:text="⚙"
                 android:textColor="@color/text"
                 android:textSize="18sp" />
         </LinearLayout>
@@ -297,17 +297,88 @@
                 android:text="Ввести групу вручну" />
         </LinearLayout>
 
-        <TextView
+        <!-- Години без світла цифрами: сьогодні й завтра -->
+        <LinearLayout
+            android:id="@+id/hours_card"
+            style="@style/Card"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/CardLabel"
+                android:text="БЕЗ СВІТЛА ЗА ГРАФІКОМ" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="Сьогодні" />
+
+                <TextView
+                    android:id="@+id/hours_today"
+                    style="@style/RowValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="Завтра" />
+
+                <TextView
+                    android:id="@+id/hours_tomorrow"
+                    style="@style/RowValue" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/muted"
+                android:textIsSelectable="true"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Екстрені: є чи немає, звідки це; тап — перевірити зараз -->
+        <LinearLayout
             android:id="@+id/attention"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/notice"
-            android:padding="12dp"
-            android:textColor="#FDE68A"
-            android:textIsSelectable="true"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            style="@style/Card"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/attention_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/attention_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="2dp"
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/attention_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+        </LinearLayout>
 
         <!-- Мій будинок (окремий екран з ⚙): адреса, група, канал -->
         <LinearLayout
@@ -429,15 +500,23 @@
                     android:layout_weight="1"
                     android:text="СТАТИСТИКА" />
 
-                <TextView
-                    android:id="@+id/stats_w"
-                    style="@style/Seg"
-                    android:text="Тиждень" />
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/seg_track"
+                    android:orientation="horizontal"
+                    android:padding="3dp">
 
-                <TextView
-                    android:id="@+id/stats_m"
-                    style="@style/Seg"
-                    android:text="Місяць" />
+                    <TextView
+                        android:id="@+id/stats_w"
+                        style="@style/Seg"
+                        android:text="Тиждень" />
+
+                    <TextView
+                        android:id="@+id/stats_m"
+                        style="@style/Seg"
+                        android:text="Місяць" />
+                </LinearLayout>
             </LinearLayout>
 
             <TextView
@@ -497,14 +576,14 @@
                     android:layout_width="0dp"
                     android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:text="⟳  Перевірити" />
+                    android:text="Перевірити" />
 
                 <Button
                     android:id="@+id/sources_copy"
                     style="@style/BtnSecondary"
                     android:layout_width="0dp"
                     android:layout_weight="1"
-                    android:text="📋  Скопіювати" />
+                    android:text="Скопіювати" />
             </LinearLayout>
         </LinearLayout>
 
@@ -521,25 +600,15 @@
                 android:layout_width="0dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:text="＋  Віджет" />
+                android:text="Віджет" />
 
             <Button
                 android:id="@+id/share"
                 style="@style/BtnSecondary"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:text="↗  Поділитися" />
+                android:text="Поділитися" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/info"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:fontFamily="monospace"
-            android:textColor="@color/hint"
-            android:textIsSelectable="true"
-            android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

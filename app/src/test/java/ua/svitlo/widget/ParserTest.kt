@@ -744,4 +744,53 @@ class ParserTest {
         )
         assertNull(ChannelAuto.lookupKyiv("Бикова", "4", twin))
     }
+
+    @Test
+    fun barRunsAreSolidAndSplitAtNow() {
+        val day = DaySchedule(java.time.LocalDate.of(2026, 12, 22), listOf(Range(180, 390), Range(720, 1110)), "ScheduleApplies", "yasno")
+        val r = Widgets.runs(day, 300)
+        assertEquals(listOf(0 to 180, 180 to 300, 300 to 390, 390 to 720, 720 to 1110, 1110 to 1440), r.map { it.from to it.to })
+        assertEquals(listOf(true, true, false, false, false, false), r.map { it.past })
+        assertEquals(listOf(1, 2, 2, 1, 2, 1), r.map { it.state })
+        // графіка немає — одна нейтральна смуга, без «минулого»
+        assertEquals(listOf(Widgets.Run(0, 1440, 0, false)), Widgets.runs(null, 300))
+    }
+
+    @Test
+    fun weekBarsFillLargeWidget() {
+        assertEquals(Widgets.WEEK_H, Widgets.weekHeight(0, 0))
+        assertTrue(Widgets.weekHeight(348, 390) > 400)
+        assertEquals(200, Widgets.weekHeight(348, 250))
+        assertEquals(620, Widgets.weekHeight(300, 900))
+    }
+
+    @Test
+    fun ringGrowsOnlyWhenThereIsRoom() {
+        assertEquals(Widgets.RING_DP, Widgets.ringDp(0, 0))
+        assertEquals(110, Widgets.ringDp(320, 150))
+        assertEquals(138, Widgets.ringDp(401, 212)) // Samsung A24
+        assertEquals(114, Widgets.ringDp(330, 212)) // вузький: спершу місце для тексту
+        assertEquals(150, Widgets.ringDp(700, 400))
+    }
+
+    @Test
+    fun offHoursForPeople() {
+        val d = java.time.LocalDate.of(2026, 12, 22)
+        assertEquals("03:00–06:30, 23:00–24:00", Texts.offHours(DaySchedule(d, listOf(Range(180, 390), Range(1380, 1440)), "ScheduleApplies", "yasno")))
+        assertEquals("очікуємо графік", Texts.offHours(DaySchedule(d, emptyList(), "WaitingForSchedule", "yasno")))
+        assertEquals("без відключень", Texts.offHours(DaySchedule(d, emptyList(), "ScheduleApplies", "yasno")))
+        assertEquals("графік ще не опубліковано", Texts.offHours(null))
+    }
+
+    @Test
+    fun smallWidgetTextsAreShort() {
+        fun ui(next: String, off: Boolean = false) = UiState(Kind.ON, true, "Світло є", "", next, false, "", off)
+        assertEquals("відкл. о 07:30", Texts.smallNext(ui("Відключення: 07:30–15:30")))
+        assertEquals("завтра о 04:00", Texts.smallNext(ui("Відключення: завтра 04:00–08:00")))
+        assertEquals("світло о 15:30", Texts.smallNext(ui("За графіком увімкнуть о 15:30")))
+        assertEquals("світло о 15:30", Texts.smallNext(ui("Увімкнуть о 15:30")))
+        assertEquals("поза графіком", Texts.smallNext(ui("Хоча за графіком немає до 12:52", off = true)))
+        assertEquals("без відключень", Texts.smallNext(ui("Сьогодні без відключень")))
+        assertEquals("Ще 2 відкл. · 7,5 год", Texts.chipShort("Ще сьогодні: 2 відкл. · 7,5 год"))
+    }
 }

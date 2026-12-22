@@ -23,8 +23,8 @@
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/btn_secondary"
+                android:contentDescription="Назад"
                 android:gravity="center"
-                android:text="←"
                 android:textColor="@color/text"
                 android:textSize="20sp" />
 
@@ -219,23 +219,23 @@
                 android:id="@+id/check_update"
                 style="@style/BtnSecondary"
                 android:layout_marginTop="8dp"
-                android:text="⟳  Перевірити оновлення" />
+                android:text="Перевірити оновлення" />
 
             <Button
                 android:id="@+id/faq"
                 style="@style/BtnSecondary"
-                android:text="❓  Нюанси: Play Захист, дозволи, iPhone" />
+                android:text="Нюанси: Play Захист, дозволи, iPhone" />
 
             <Button
                 android:id="@+id/contact"
                 style="@style/BtnTelegram"
-                android:text="✈  Написати автору в Telegram · @rx8_n" />
+                android:text="Написати автору в Telegram · @rx8_n" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Тап по віджету — оновити зараз, ⚙ — відкрити застосунок, «!» біля часу — що не так. Віджетів можна додати кілька, і для кожного вибрати свою адресу. На vivo/Xiaomi ще дозволь автозапуск у налаштуваннях телефона, інакше система може зупиняти оновлення."
+                android:text="Тап по віджету — оновити зараз, шестерня — відкрити застосунок, «!» біля часу — що не так. Віджетів можна додати кілька, і для кожного вибрати свою адресу. На vivo/Xiaomi ще дозволь автозапуск у налаштуваннях телефона, інакше система може зупиняти оновлення."
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
         </LinearLayout>

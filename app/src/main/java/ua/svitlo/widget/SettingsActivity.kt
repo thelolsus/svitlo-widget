@@ -29,6 +29,10 @@ class SettingsActivity : Activity() {
         setContentView(R.layout.activity_settings)
         s = Settings(this)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
+        Ui.icon(findViewById(R.id.back), R.drawable.ic_back, "", size = 20)
+        Ui.icon(findViewById(R.id.home_edit), R.drawable.ic_edit, "Змінити адресу, групу чи канал")
+        Ui.icon(findViewById(R.id.faq), R.drawable.ic_help, "Нюанси: Play Захист, дозволи, iPhone")
+        Ui.icon(findViewById(R.id.contact), R.drawable.ic_send, "Написати автору в Telegram · @${Contact.TG}")
         findViewById<View>(R.id.home_edit).setOnClickListener { startActivity(Intent(this, HomeActivity::class.java)) }
 
         findViewById<Button>(R.id.notif_access).setOnClickListener { openNotifAccess() }
@@ -44,7 +48,7 @@ class SettingsActivity : Activity() {
         setupLook()
 
         findViewById<Button>(R.id.check_update).apply {
-            text = "⟳  Перевірити оновлення (зараз ${BuildConfig.VERSION_NAME})"
+            Ui.icon(this, R.drawable.ic_refresh, "Перевірити оновлення (зараз ${BuildConfig.VERSION_NAME})")
             visibility = if (Updater.base() == null) View.GONE else View.VISIBLE
             setOnClickListener { checkUpdate() }
         }
@@ -71,6 +75,35 @@ class SettingsActivity : Activity() {
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val checks = Perms.list(this, s)
+        if (checks.all { it.ok }) {
+            // усе дозволено — вистачить одного рядка
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, 0)
+                addView(TextView(this@SettingsActivity).apply {
+                    gravity = Gravity.CENTER
+                    setTextColor(0xFF0B1016.toInt())
+                    Ui.icon(this, R.drawable.ic_check, "")
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col(R.color.accent)) }
+                }, LinearLayout.LayoutParams(dp(26), dp(26)))
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), 0, 0, 0)
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = "Усе потрібне дозволено"
+                        textSize = 15f
+                        setTextColor(col(R.color.text))
+                    })
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = checks.joinToString(" · ") { it.title }
+                        textSize = 12f
+                        setTextColor(col(R.color.muted))
+                    })
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            })
+            return
+        }
         for (c in checks) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -78,10 +111,10 @@ class SettingsActivity : Activity() {
                 setPadding(0, dp(10), 0, 0)
             }
             val mark = TextView(this).apply {
-                text = if (c.ok) "✓" else "!"
                 gravity = Gravity.CENTER
                 textSize = 15f
                 setTextColor(0xFF0B1016.toInt())
+                if (c.ok) Ui.icon(this, R.drawable.ic_check, "") else text = "!"
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(if (c.ok) col(R.color.accent) else if (c.important) 0xFFF87171.toInt() else 0xFFFBBF24.toInt())
@@ -119,8 +152,7 @@ class SettingsActivity : Activity() {
             box.addView(row)
         }
         box.addView(TextView(this).apply {
-            text = if (checks.all { it.ok }) "Усе потрібне дозволено 👍"
-            else "Після «Дозволити» повернись сюди — галочка оновиться."
+            text = "Після «Дозволити» повернись сюди — галочка оновиться."
             textSize = 12f
             setTextColor(col(R.color.muted))
             setPadding(0, dp(10), 0, 0)
@@ -137,11 +169,11 @@ class SettingsActivity : Activity() {
     private fun updateLive() {
         val on = TgNotifyService.isEnabled(this)
         val hasChannel = Prefs.all(this).any { it.channel.isNotBlank() }
-        findViewById<TextView>(R.id.live_status).text = when {
+        findViewById<TextView>(R.id.live_status).text = Ui.marks(when {
             on && hasChannel -> "✓ Увімкнено: світло оновлюється за секунди"
             on -> "✓ Увімкнено (додай канал СвітлоБота для миттєвого статусу)"
             else -> "Вимкнено — віджет перевіряє лише кожні ${s.interval} хв"
-        }
+        })
         findViewById<TextView>(R.id.live_hint).text = if (on) {
             "Щойно СвітлоБот напише в канал, віджет оновиться одразу. Ще він оновлюється, коли вмикаєш екран, і щохвилини підправляє час. " +
                 "Підпишись на канал у Telegram і не вимикай у ньому сповіщення."
@@ -149,8 +181,13 @@ class SettingsActivity : Activity() {
             "Застосунок читатиме лише сповіщення Telegram з твоїх каналів СвітлоБота — і одразу оновлюватиме віджет. " +
                 "Якщо Android пише «Обмежене налаштування»: Налаштування → Застосунки → Світло віджет → ⋮ → «Дозволити обмежені налаштування», потім знову сюди."
         }
-        findViewById<Button>(R.id.notif_access).text = if (on) "Доступ до сповіщень: увімкнено" else "Увімкнути миттєві оновлення"
-        findViewById<Button>(R.id.interval).text = "Перевіряти кожні: ${s.interval} хв"
+        findViewById<Button>(R.id.notif_access).apply {
+            text = if (on) "Доступ до сповіщень: увімкнено" else "Увімкнути миттєві оновлення"
+            // зелена кнопка — лише поки є що вмикати
+            setBackgroundResource(if (on) R.drawable.btn_secondary else R.drawable.btn_primary)
+            setTextColor(if (on) col(R.color.text) else 0xFF0B1016.toInt())
+        }
+        Ui.icon(findViewById(R.id.interval), R.drawable.ic_clock, "Перевіряти кожні: ${s.interval} хв")
     }
 
     /**
@@ -227,11 +264,11 @@ class SettingsActivity : Activity() {
 
     private fun updateNotifUi() {
         findViewById<Button>(R.id.remind_time).apply {
-            text = "Нагадувати за ${s.remindMinutes} хв"
+            Ui.icon(this, R.drawable.ic_clock, "Нагадувати за ${s.remindMinutes} хв")
             visibility = if (s.notifyRemind) View.VISIBLE else View.GONE
         }
         findViewById<Button>(R.id.quiet_time).apply {
-            text = "Тихо з ${Texts.hhmm(s.quietFrom)} до ${Texts.hhmm(s.quietTo)}"
+            Ui.icon(this, R.drawable.ic_moon, "Тихо з ${Texts.hhmm(s.quietFrom)} до ${Texts.hhmm(s.quietTo)}")
             visibility = if (s.quiet) View.VISIBLE else View.GONE
         }
     }
@@ -329,12 +366,12 @@ class SettingsActivity : Activity() {
         val theme = findViewById<Button>(R.id.theme_btn)
         val opacity = findViewById<Button>(R.id.opacity_btn)
         fun texts() {
-            theme.text = when (s.themeMode) {
-                "light" -> "☀ Світла тема"
-                "dark" -> "🌙 Темна тема"
-                else -> "🌗 Як у системі"
+            when (s.themeMode) {
+                "light" -> Ui.icon(theme, R.drawable.ic_sun, "Світла тема")
+                "dark" -> Ui.icon(theme, R.drawable.ic_moon, "Темна тема")
+                else -> Ui.icon(theme, R.drawable.ic_auto, "Як у системі")
             }
-            opacity.text = "Фон: ${s.opacity}%"
+            Ui.icon(opacity, R.drawable.ic_opacity, "Фон: ${s.opacity}%")
         }
         fun changed() {
             texts()

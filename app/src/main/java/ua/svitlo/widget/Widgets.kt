@@ -8,8 +8,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import java.time.ZonedDateTime
@@ -67,10 +70,68 @@ object Widgets {
 
     fun render(ctx: Context, mgr: AppWidgetManager, ids: IntArray, size: WSize, refreshing: Boolean = false) {
         val s = Settings(ctx)
-        ids.groupBy { s.widgetProfile(it) }.forEach { (pid, wids) ->
-            val rv = build(ctx, pid, size, refreshing)
+        ids.groupBy {
+            Triple(
+                s.widgetProfile(it),
+                if (size == WSize.LARGE) weekHeight(ctx, mgr, it) else WEEK_H,
+                if (size == WSize.MEDIUM) ringDp(mgr, it) else RING_DP,
+            )
+        }.forEach { (key, wids) ->
+            val rv = build(ctx, key.first, size, refreshing, key.second, key.third)
             for (id in wids) mgr.updateAppWidget(id, rv)
         }
+    }
+
+    /** Висота картинки статистики за замовчуванням (ширина — 900). */
+    const val WEEK_H = 250
+
+    /** Скільки місця лишається під стовпчики великого віджета — щоб вони заповнювали його, а не висіли посередині. */
+    fun weekHeight(wDp: Int, hDp: Int): Int {
+        if (wDp <= 0 || hDp <= 0) return WEEK_H
+        val inner = (wDp - 28).coerceAtLeast(100)
+        val free = hDp - 28 - 104 - 12 - inner * DAYS_H / 900 - 28 - 6
+        return (900 * free / inner).coerceIn(200, 620) / 20 * 20
+    }
+
+    private fun weekHeight(ctx: Context, mgr: AppWidgetManager, id: Int): Int {
+        // на старих малих екранах ліміт пам'яті RemoteViews маленький — там лишаємо стандартну висоту
+        val dm = ctx.resources.displayMetrics
+        if (dm.widthPixels.toLong() * dm.heightPixels < 900_000) return WEEK_H
+        val o = mgr.getAppWidgetOptions(id) ?: return WEEK_H
+        return weekHeight(o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+    }
+
+    /** Коло середнього віджета за замовчуванням, dp (як у widget.xml). */
+    const val RING_DP = 110
+
+    /** На високій комірці (Samsung, планшети) коло більше — інакше над ним і під ним порожньо. Тексту лишаємо не менше 180 dp. */
+    fun ringDp(wDp: Int, hDp: Int): Int =
+        if (wDp <= 0 || hDp <= 0) RING_DP else minOf(hDp - 74, wDp - 36 - 180, 150).coerceAtLeast(RING_DP)
+
+    private fun ringDp(mgr: AppWidgetManager, id: Int): Int {
+        val o = mgr.getAppWidgetOptions(id) ?: return RING_DP
+        return ringDp(o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+    }
+
+    /** Просторий середній віджет: більше коло, трохи більші підписи й товстіші смуги. */
+    private fun roomy(ctx: Context, rv: RemoteViews, ringDp: Int) {
+        val px = (ringDp * ctx.resources.displayMetrics.density).toInt()
+        rv.setInt(R.id.ring, "setMaxWidth", px)
+        rv.setInt(R.id.ring, "setMaxHeight", px)
+        // за збільшеного системного шрифту підписи й так великі
+        if (ctx.resources.configuration.fontScale <= 1.1f) {
+            rv.setTextViewTextSize(R.id.since, TypedValue.COMPLEX_UNIT_SP, 13f)
+            for (id in listOf(R.id.chip, R.id.updated, R.id.today_label, R.id.tomorrow_label, R.id.today_none, R.id.tomorrow_none))
+                rv.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        if (Build.VERSION.SDK_INT >= 31) for (id in listOf(R.id.today_bar, R.id.tomorrow_bar))
+            rv.setViewLayoutHeight(id, 14f, TypedValue.COMPLEX_UNIT_DIP)
+    }
+
+    /** Колір значка. Прозорість — окремо: напівпрозорий фільтр поверх білого значка лишав би його білим. */
+    private fun tint(rv: RemoteViews, id: Int, color: Int) {
+        rv.setInt(id, "setColorFilter", color or 0xFF000000.toInt())
+        rv.setInt(id, "setImageAlpha", color ushr 24)
     }
 
     fun accent(ui: UiState, t: Theme) = when (ui.kind) {
@@ -106,7 +167,7 @@ object Widgets {
     fun timerText(min: Int) = if (min >= 60) "${min / 60}:%02d".format(min % 60) else "$min хв"
 
     /** Готові RemoteViews — і для віджета, і для прев'ю в застосунку. */
-    fun build(ctx: Context, pid: Int, size: WSize = WSize.MEDIUM, refreshing: Boolean = false): RemoteViews {
+    fun build(ctx: Context, pid: Int, size: WSize = WSize.MEDIUM, refreshing: Boolean = false, weekH: Int = WEEK_H, ringDp: Int = RING_DP): RemoteViews {
         val s = Settings(ctx)
         val t = Theme.of(s)
         val cfg = Prefs(ctx, pid)
@@ -141,10 +202,11 @@ object Widgets {
             }
             return rv
         }
+        if (size == WSize.MEDIUM && ringDp > RING_DP) roomy(ctx, rv, ringDp)
         if (size != WSize.SMALL) rv.setOnClickPendingIntent(R.id.settings, openPi)
         rv.setTextColor(R.id.status, t.text)
         rv.setTextColor(R.id.since, t.sub)
-        if (size != WSize.SMALL) rv.setTextColor(R.id.settings, t.muted)
+        if (size != WSize.SMALL) tint(rv, R.id.settings, t.muted)
 
         if (!cfg.configured) {
             rv.setImageViewResource(R.id.bg, bgOf(Kind.UNKNOWN, false, s))
@@ -155,7 +217,7 @@ object Widgets {
             else {
                 rv.setTextViewText(R.id.next, "")
                 rv.setViewVisibility(R.id.chip, View.GONE)
-                rv.setTextViewText(R.id.updated, "")
+                rv.setViewVisibility(R.id.updated_box, View.GONE)
             }
             if (size == WSize.MEDIUM) rv.setViewVisibility(R.id.bottom, View.GONE)
             if (size == WSize.LARGE) {
@@ -176,11 +238,16 @@ object Widgets {
         rv.setOnClickPendingIntent(R.id.root, refreshPi)
 
         if (size == WSize.SMALL) {
-            rv.setTextViewText(R.id.timer, countdown?.let { "${timerText(it.first)} ${it.second}" } ?: Texts.compact(ui.next))
-            rv.setTextColor(R.id.timer, acc)
+            // таймер уже в колі — тут кажемо, що далі, а не повторюємо ті самі цифри
+            val inRing = s.centerTimer && countdown != null
+            rv.setTextViewText(
+                R.id.timer,
+                if (countdown == null || inRing) Texts.smallNext(ui) else "${timerText(countdown.first)} ${countdown.second}",
+            )
+            rv.setTextColor(R.id.timer, if (ui.offSchedule) t.amber else acc)
             // у малому місця мало: напругу показуємо лише коли вона не в нормі — і першою
             val vs = Texts.voltLabel(snap, short = true)?.takeIf { snap?.volt?.state != "ok" }
-            rv.setTextViewText(R.id.since, listOfNotNull(vs, cfg.name.takeIf { multi }, ui.sub.ifEmpty { null }).joinToString(" · "))
+            rv.setTextViewText(R.id.since, listOfNotNull(vs, cfg.name.takeIf { multi }, Texts.subShort(ui, snap, now).ifEmpty { null }).joinToString(" · "))
             return rv
         }
 
@@ -188,7 +255,7 @@ object Widgets {
         rv.setTextViewText(R.id.next, ui.next)
         rv.setTextColor(R.id.next, if (ui.offSchedule) t.amber else acc)
         rv.setViewVisibility(R.id.chip, if (ui.scheduleChip.isEmpty()) View.GONE else View.VISIBLE)
-        rv.setTextViewText(R.id.chip, ui.scheduleChip)
+        rv.setTextViewText(R.id.chip, Texts.chipShort(ui.scheduleChip))
         rv.setInt(
             R.id.chip, "setBackgroundResource",
             when {
@@ -199,16 +266,23 @@ object Widgets {
         )
         rv.setTextColor(R.id.chip, if (ui.emergency) (if (t.light) 0xFFB91C1C.toInt() else 0xFFFFD4D4.toInt()) else t.sub)
 
-        val upd = when {
-            refreshing -> "оновлюю…"
-            snap?.fetchedAt != null -> "⟳ " + Texts.time(snap.fetchedAt, now) + if (snap.errors.isNotEmpty()) " !" else ""
-            else -> "⟳"
-        }
-        rv.setTextViewText(R.id.updated, if (Updater.available(ctx) != null) "⬆ $upd" else upd)
+        val failed = !refreshing && snap?.errors?.isNotEmpty() == true
+        val newVersion = Updater.available(ctx) != null
+        rv.setViewVisibility(R.id.updated_box, View.VISIBLE)
+        rv.setTextViewText(
+            R.id.updated,
+            when {
+                refreshing -> "оновлюю…"
+                snap?.fetchedAt != null -> Texts.time(snap.fetchedAt, now) + if (failed) " !" else ""
+                else -> if (failed) "!" else ""
+            },
+        )
+        rv.setImageViewResource(R.id.updated_icon, if (newVersion) R.drawable.ic_download else R.drawable.ic_refresh)
+        tint(rv, R.id.updated_icon, if (newVersion) t.green else if (failed) t.amber else t.faint)
         // «!» — тап відкриває «Що не так» із причиною, інакше — як увесь віджет (оновити)
         rv.setOnClickPendingIntent(
-            R.id.updated,
-            if (!refreshing && snap?.errors?.isNotEmpty() == true) PendingIntent.getActivity(
+            R.id.updated_box,
+            if (failed) PendingIntent.getActivity(
                 ctx, 30 + pid,
                 Intent(ctx, MainActivity::class.java)
                     .putExtra(MainActivity.EXTRA_PROFILE, pid)
@@ -217,7 +291,7 @@ object Widgets {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ) else refreshPi,
         )
-        rv.setTextColor(R.id.updated, t.faint)
+        rv.setTextColor(R.id.updated, if (failed) t.amber else t.faint)
 
         if (size == WSize.MEDIUM) {
             rv.setViewVisibility(R.id.bottom, View.VISIBLE)
@@ -247,7 +321,7 @@ object Widgets {
             rv.setViewVisibility(R.id.week, View.VISIBLE)
             rv.setTextViewText(R.id.week_title, Texts.weekTitle(stats))
             rv.setTextColor(R.id.week_title, t.muted)
-            rv.setImageViewBitmap(R.id.week, week(stats, now, t))
+            rv.setImageViewBitmap(R.id.week, week(stats, now, t, weekH))
         }
         return rv
     }
@@ -276,7 +350,55 @@ object Widgets {
 
     private fun dim(c: Int) = (c and 0x00FFFFFF) or 0x59000000
 
-    /** Циферблат на 24 години: 48 сегментів по 30 хв, минуле притемнене, крапка — зараз. */
+    /** Суцільний відрізок доби з одним станом, хвилини. */
+    data class Run(val from: Int, val to: Int, val state: Int, val past: Boolean)
+
+    /** Доба суцільними відрізками «є / немає», поділеними позначкою «зараз» (минуле притемнюємо). */
+    fun runs(day: DaySchedule?, nowMin: Int?): List<Run> {
+        val out = mutableListOf<Run>()
+        var i = 0
+        while (i < 48) {
+            val st = slotState(day, i)
+            var j = i
+            while (j < 48 && slotState(day, j) == st) j++
+            val from = i * 30
+            val to = j * 30
+            when {
+                st == 0 || nowMin == null || nowMin <= from -> out += Run(from, to, st, false)
+                nowMin >= to -> out += Run(from, to, st, true)
+                else -> { out += Run(from, nowMin, st, true); out += Run(nowMin, to, st, false) }
+            }
+            i = j
+        }
+        return out
+    }
+
+    private fun runColor(r: Run, t: Theme) = slotColor(r.state, t).let { if (r.past) dim(it) else it }
+
+    /** Смуга доби суцільними блоками із заокругленими кутами. */
+    private fun drawRuns(c: Canvas, day: DaySchedule?, nowMin: Int?, t: Theme, x0: Float, width: Float, top: Float, h: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val gap = 2f
+        for (r in runs(day, nowMin)) {
+            val a = x0 + width * r.from / 1440f + if (r.from == 0) 0f else gap
+            val b = x0 + width * r.to / 1440f - if (r.to == 1440) 0f else gap
+            if (b <= a) continue
+            p.color = runColor(r, t)
+            val rad = minOf(h * 0.3f, (b - a) / 2)
+            c.drawRoundRect(RectF(a, top, b, top + h), rad, rad, p)
+        }
+    }
+
+    /** Позначка «зараз»: біла риска з темною обвідкою, трохи вища за смугу. */
+    private fun drawNow(c: Canvas, x: Float, top: Float, bottom: Float, t: Theme) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = t.card
+        c.drawRoundRect(RectF(x - 5.5f, top, x + 5.5f, bottom), 5f, 5f, p)
+        p.color = t.dot
+        c.drawRoundRect(RectF(x - 2.5f, top, x + 2.5f, bottom), 2.5f, 2.5f, p)
+    }
+
+    /** Циферблат на 24 години: суцільні дуги «є / немає», минуле притемнене, риска — зараз. */
     fun ring(snap: Snapshot?, ui: UiState?, now: ZonedDateTime, t: Theme, group: String, timer: Boolean, tiny: Boolean = false): Bitmap {
         val size = 360
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -284,21 +406,37 @@ object Widgets {
         val cx = size / 2f
         val stroke = 30f
         val r = cx - stroke / 2 - 6
-        val oval = RectF(cx - r, cx - r, cx + r, cx + r)
         val day = snap?.today?.takeIf { it.date == now.toLocalDate() }
         val nowMin = now.hour * 60 + now.minute
         val kind = ui?.kind ?: Kind.UNKNOWN
 
-        val seg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = stroke
-        }
-        for (i in 0 until 48) {
-            val st = slotState(day, i)
-            var col = slotColor(st, t)
-            if ((i + 1) * 30 <= nowMin && st != 0) col = dim(col)
-            seg.color = col
-            c.drawArc(oval, -90f + i * 7.5f + 0.9f, 7.5f - 1.8f, false, seg)
+        // дуга — контур із заокругленими кутами: обводимо звужений сектор пензлем із круглим з'єднанням
+        val rs = runs(day, nowMin)
+        val seg = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND }
+        for (run in rs) {
+            seg.color = runColor(run, t)
+            if (rs.size == 1) {
+                seg.style = Paint.Style.STROKE
+                seg.strokeWidth = stroke
+                c.drawCircle(cx, cx, r, seg)
+                continue
+            }
+            val sweep = (run.to - run.from) / 4f - 1.6f
+            if (sweep <= 0.4f) continue
+            val rad = minOf(6f, Math.toRadians(sweep.toDouble()).toFloat() * r / 3)
+            val inset = Math.toDegrees((rad / r).toDouble()).toFloat()
+            val start = -90f + run.from / 4f + 0.8f + inset
+            val len = sweep - 2 * inset
+            val ro = r + stroke / 2 - rad
+            val ri = r - stroke / 2 + rad
+            val path = Path().apply {
+                arcTo(RectF(cx - ro, cx - ro, cx + ro, cx + ro), start, len, true)
+                arcTo(RectF(cx - ri, cx - ri, cx + ri, cx + ri), start + len, -len, false)
+                close()
+            }
+            seg.style = Paint.Style.FILL_AND_STROKE
+            seg.strokeWidth = rad * 2
+            c.drawPath(path, seg)
         }
 
         val acc = when (kind) {
@@ -333,7 +471,7 @@ object Widgets {
             val txt = if (countdown.first >= 60) "${countdown.first / 60}:%02d".format(countdown.first % 60) else "${countdown.first}хв"
             c.drawText(txt, cx, cx + if (tiny) 24f else 18f, big)
             val lab = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = acc
+                color = if (ui?.offSchedule == true) t.amber else acc
                 textSize = if (tiny) 34f else 26f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.DEFAULT_BOLD
@@ -381,39 +519,27 @@ object Widgets {
         return bmp
     }
 
-    /** Смужка на добу: 48 сегментів. nowMin — для «сьогодні»: минуле притемнене і позначка «зараз». */
+    /** Смужка на добу. nowMin — для «сьогодні»: минуле притемнене і позначка «зараз». */
     fun bar(day: DaySchedule?, t: Theme, nowMin: Int? = null): Bitmap {
         val w = 720
-        val h = 22
+        val h = 28
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cell = w / 48f
-        for (i in 0 until 48) {
-            val st = slotState(day, i)
-            var col = slotColor(st, t)
-            if (nowMin != null && (i + 1) * 30 <= nowMin && st != 0) col = dim(col)
-            p.color = col
-            val gap = if (i % 2 == 1) 4f else 1.5f
-            c.drawRoundRect(RectF(i * cell + 1f, 0f, (i + 1) * cell - gap, h.toFloat()), 4f, 4f, p)
-        }
-        if (nowMin != null) {
-            val x = w * nowMin / 1440f
-            p.color = t.card
-            c.drawRect(x - 4f, 0f, x + 4f, h.toFloat(), p)
-            p.color = t.dot
-            c.drawRect(x - 2f, 0f, x + 2f, h.toFloat(), p)
-        }
+        drawRuns(c, day, nowMin, t, 0f, w.toFloat(), 4f, h - 8f)
+        if (nowMin != null) drawNow(c, (w * nowMin / 1440f).coerceIn(3f, w - 3f), 0f, h.toFloat(), t)
         return bmp
     }
+
+    /** Висота картинки «Сьогодні/Завтра» (ширина — 900). */
+    private const val DAYS_H = 126
 
     /** Великий віджет: смуги «Сьогодні/Завтра» з підписами годин і позначкою «зараз». */
     fun days(snap: Snapshot?, now: ZonedDateTime, t: Theme): Bitmap {
         val w = 900
-        val labelW = 120
+        val labelW = 132
         val rowH = 34
-        val gap = 12
-        val tickH = 28
+        val gap = 14
+        val tickH = DAYS_H - 2 * (rowH + gap)
         val right = w - 4
         val today = now.toLocalDate()
         val rows = listOf(
@@ -425,36 +551,25 @@ object Widgets {
         val c = Canvas(bmp)
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = t.sub
-            textSize = 24f
+            textSize = 26f
             typeface = Typeface.DEFAULT_BOLD
         }
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cell = (right - labelW) / 48f
         val nowMin = now.hour * 60 + now.minute
         rows.forEachIndexed { ri, (label, day) ->
-            val top = (ri * (rowH + gap)).toFloat()
+            val top = (ri * (rowH + gap) + 4).toFloat()
             c.drawText(label, 0f, top + rowH / 2f + 9f, text)
-            for (i in 0 until 48) {
-                val st = slotState(day, i)
-                var col = slotColor(st, t)
-                if (ri == 0 && (i + 1) * 30 <= nowMin && st != 0) col = dim(col)
-                p.color = col
-                val x = labelW + i * cell
-                val g = if (i % 2 == 1) 4f else 1.5f
-                c.drawRoundRect(RectF(x + 1f, top, x + cell - g, top + rowH), 5f, 5f, p)
-            }
+            drawRuns(c, day, nowMin.takeIf { ri == 0 }, t, labelW.toFloat(), (right - labelW).toFloat(), top, rowH.toFloat())
             if (day == null || (day.ranges.isEmpty() && day.status != "ScheduleApplies")) {
                 val msg = Texts.statusLabel(day?.status) ?: "графік ще не опубліковано"
-                val mp = Paint(text).apply { textSize = 22f; textAlign = Paint.Align.CENTER; color = t.text }
+                val mp = Paint(text).apply { textSize = 23f; textAlign = Paint.Align.CENTER }
                 c.drawText(msg, labelW + (right - labelW) / 2f, top + rowH / 2f + 8f, mp)
             }
             if (ri == 0) {
                 val nx = labelW + (right - labelW) * nowMin / 1440f
-                p.color = t.dot
-                c.drawRect(nx - 2.5f, top - 3f, nx + 2.5f, top + rowH + 3f, p)
+                drawNow(c, nx, top - 4f, top + rowH + 4f, t)
             }
         }
-        val tick = Paint(text).apply { textSize = 20f; typeface = Typeface.DEFAULT; color = t.faint }
+        val tick = Paint(text).apply { textSize = 23f; typeface = Typeface.DEFAULT; color = t.muted }
         for (hr in listOf(0, 6, 12, 18, 24)) {
             tick.textAlign = when (hr) {
                 0 -> Paint.Align.LEFT
@@ -469,9 +584,8 @@ object Widgets {
     private val dayNames = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
 
     /** Стовпчики по днях (7 або 30): зелене — години зі світлом, червоне — без, сіре — невідомо. */
-    fun week(stats: List<DayStat>, now: ZonedDateTime, t: Theme): Bitmap {
+    fun week(stats: List<DayStat>, now: ZonedDateTime, t: Theme, h: Int = WEEK_H): Bitmap {
         val w = 900
-        val h = 250
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -479,34 +593,34 @@ object Widgets {
         val month = n > 7
         val colW = w / n.toFloat()
         val barW = colW * (if (month) 0.7f else 0.56f)
-        val rad = minOf(10f, barW / 2)
-        val top = 34f
-        val bottom = h - 36f
+        val rad = if (month) barW * 0.3f else 14f
+        val top = 38f
+        val bottom = h - 40f
         val full = bottom - top
-        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f; textAlign = Paint.Align.CENTER; color = t.muted }
-        val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; color = t.sub }
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f; textAlign = Paint.Align.CENTER; color = t.muted }
+        val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; color = t.sub }
         stats.forEachIndexed { i, d ->
             val x0 = i * colW + (colW - barW) / 2
             val isToday = d.date == now.toLocalDate()
-            // фон: уся доба
-            p.color = t.track
-            c.drawRoundRect(RectF(x0, top, x0 + barW, bottom), rad, rad, p)
             val (on, off, unk) = if (d.live) Triple(d.onMin, d.offMin, d.unknownMin) else {
                 val elapsed = if (isToday) now.hour * 60 + now.minute else 1440
                 val po = d.plannedOffMin ?: -1
                 if (po < 0) Triple(0, 0, elapsed) else Triple(elapsed - po, po, 0)
             }
+            // стовпчик — одна «пігулка»: заокруглені лише зовнішні кути, частини стикуються рівно
+            val rest = (1440 - on - off - unk).coerceAtLeast(0)
+            val parts = listOf(off to t.red, on to t.green, unk to ((t.gray and 0x00FFFFFF) or 0x66000000), rest to t.track).filter { it.first > 0 }
+            val join = if (month) 1f else 3f
             var y = bottom
-            fun seg(min: Int, col: Int) {
-                if (min <= 0) return
+            parts.forEachIndexed { k, (min, col) ->
                 val hh = full * min / 1440f
+                val lo = if (k == 0) rad else 0f
+                val up = if (k == parts.lastIndex) rad else 0f
                 p.color = col
-                c.drawRoundRect(RectF(x0, y - hh, x0 + barW, y), minOf(8f, rad), minOf(8f, rad), p)
+                val r = RectF(x0, y - hh, x0 + barW, y - if (k == 0) 0f else join)
+                if (r.height() > 0.5f) c.drawPath(Path().apply { addRoundRect(r, floatArrayOf(up, up, up, up, lo, lo, lo, lo), Path.Direction.CW) }, p)
                 y -= hh
             }
-            seg(off, t.red)
-            seg(on, t.green)
-            seg(unk, (t.gray and 0x00FFFFFF) or 0x66000000)
             val known = on + off
             label.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             label.color = if (isToday) t.text else t.muted

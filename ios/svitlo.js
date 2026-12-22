@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 18
+const VERSION = 19
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -914,6 +914,22 @@ const slotColor = (st, past) => {
   return new Color(hex, past ? 0.35 : 1)
 }
 
+/** Доба суцільними відрізками {from, to, st, past}: сусідні однакові пів години злиті, поділ — на «зараз». */
+function runs(day, nowMin) {
+  const out = []
+  for (let i = 0; i < 48;) {
+    const st = slotState(day, i)
+    let j = i
+    while (j < 48 && slotState(day, j) === st) j++
+    const from = i * 30, to = j * 30
+    if (st === 0 || nowMin == null || nowMin <= from) out.push({ from, to, st, past: false })
+    else if (nowMin >= to) out.push({ from, to, st, past: true })
+    else out.push({ from, to: nowMin, st, past: true }, { from: nowMin, to, st, past: false })
+    i = j
+  }
+  return out
+}
+
 function newDc(w, h) {
   const dc = new DrawContext()
   dc.size = new Size(w, h)
@@ -929,19 +945,22 @@ function ringImage(snap, ui, now, size) {
   const day = snap && snap.today && snap.today.date === ymd(now) ? snap.today : null
   const nowMin = now.getHours() * 60 + now.getMinutes()
   const pt = (r, deg) => { const a = (deg - 90) * Math.PI / 180; return new Point(c + r * Math.cos(a), c + r * Math.sin(a)) }
-  for (let i = 0; i < 48; i++) {
-    const a0 = i * 7.5 + 0.9, a1 = (i + 1) * 7.5 - 0.9
-    const st = slotState(day, i)
-    // відключення — тонкі поділки: у тонованому режимі iOS (все одним кольором) їх видно за формою
-    const thin = st === 2 ? stroke * 0.3 : 0
+  const rs = runs(day, nowMin)
+  for (const r of rs) {
+    const gap = rs.length > 1 ? 0.8 : 0
+    const a0 = r.from / 4 + gap, a1 = r.to / 4 - gap
+    if (a1 - a0 < 0.4) continue
+    // відключення — тонша дуга: у тонованому режимі iOS (все одним кольором) їх видно за формою
+    const thin = r.st === 2 ? stroke * 0.25 : 0
+    const n = Math.max(2, Math.ceil((a1 - a0) / 2))
     const pts = []
-    for (let k = 0; k <= 3; k++) pts.push(pt(rOut - thin, a0 + (a1 - a0) * k / 3))
-    for (let k = 3; k >= 0; k--) pts.push(pt(rIn + thin, a0 + (a1 - a0) * k / 3))
+    for (let k = 0; k <= n; k++) pts.push(pt(rOut - thin, a0 + (a1 - a0) * k / n))
+    for (let k = n; k >= 0; k--) pts.push(pt(rIn + thin, a0 + (a1 - a0) * k / n))
     const p = new Path()
     p.addLines(pts)
     p.closeSubpath()
     dc.addPath(p)
-    dc.setFillColor(slotColor(st, (i + 1) * 30 <= nowMin && st !== 0))
+    dc.setFillColor(slotColor(r.st, r.past))
     dc.fillPath()
   }
   const acc = accentOf(ui)
@@ -962,7 +981,7 @@ function ringImage(snap, ui, now, size) {
     dc.setTextColor(new Color(t.text))
     dc.drawTextInRect(m >= 60 ? `${Math.floor(m / 60)}:${pad2(m % 60)}` : `${m}хв`, new Rect(0, c - size * 0.17, size, size * 0.26))
     dc.setFont(Font.boldSystemFont(size * 0.07))
-    dc.setTextColor(acc)
+    dc.setTextColor(ui.offSchedule ? new Color(t.amber) : acc)
     dc.drawTextInRect(ui.countdown.label, new Rect(0, c + size * 0.09, size, size * 0.1))
   } else {
     dc.setFont(Font.systemFont(size * 0.24))
@@ -996,24 +1015,42 @@ function ringImage(snap, ui, now, size) {
   return dc.getImage()
 }
 
-function barImage(day, w, h, dimBefore) {
+function barImage(day, w, h, nowMin) {
+  const t = T()
   const dc = newDc(w, h)
-  const cell = w / 48
-  for (let i = 0; i < 48; i++) {
-    const gap = i % 2 ? 2 : 0.8
-    const st = slotState(day, i)
-    const thin = st === 2 ? h * 0.3 : 0 // відключення — нижчі, видно і без кольору
+  const top = h * 0.14, full = h - top * 2
+  for (const r of runs(day, nowMin)) {
+    const x0 = w * r.from / 1440 + (r.from ? 1 : 0), x1 = w * r.to / 1440 - (r.to < 1440 ? 1 : 0)
+    if (x1 - x0 < 0.5) continue
+    const thin = r.st === 2 ? full * 0.2 : 0 // відключення — нижчі, видно і без кольору
+    const hh = full - thin * 2, rad = Math.min(hh * 0.35, (x1 - x0) / 2)
     const p = new Path()
-    p.addRoundedRect(new Rect(i * cell + 0.5, thin, cell - gap, h - thin * 2), 1.5, 1.5)
+    p.addRoundedRect(new Rect(x0, top + thin, x1 - x0, hh), rad, rad)
     dc.addPath(p)
-    dc.setFillColor(slotColor(st, dimBefore != null && (i + 1) * 30 <= dimBefore && st !== 0))
+    dc.setFillColor(slotColor(r.st, r.past))
     dc.fillPath()
   }
-  if (dimBefore != null) {
-    dc.setFillColor(new Color(T().dot))
-    dc.fillRect(new Rect(w * dimBefore / 1440 - 1, 0, 2, h))
+  if (nowMin != null) {
+    // «зараз» — біла риска з темною обвідкою, трохи вища за смугу
+    const x = Math.min(w - 1.5, Math.max(1.5, w * nowMin / 1440))
+    for (const [hw, c] of [[2.5, t.card], [1.2, t.dot]]) {
+      const p = new Path()
+      p.addRoundedRect(new Rect(x - hw, 0, hw * 2, h), hw, hw)
+      dc.addPath(p)
+      dc.setFillColor(new Color(c))
+      dc.fillPath()
+    }
   }
   return dc.getImage()
+}
+
+/** Скільки місця для вмісту в середньому/великому віджеті (ширина мінус поля). Ширину віджета iOS не каже — беремо з екрана, з запасом. */
+function contentWidth() {
+  try {
+    const s = Device.screenSize()
+    if (!Device.isPad()) return Math.max(262, Math.floor(Math.min(s.width, s.height) * 0.84) - 28)
+  } catch (e) {}
+  return 262
 }
 
 const DAY_NAMES = ["Нд", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"]
@@ -1022,12 +1059,12 @@ function weekImage(st, now, w, h) {
   const t = T()
   const dc = newDc(w, h)
   const n = st.length
-  const colW = w / n, barW = colW * 0.56, top = h * 0.16, bottom = h - h * 0.16, full = bottom - top
+  const fs = w * 0.036, colW = w / n, barW = colW * 0.56, top = fs * 1.5, bottom = h - fs * 1.5, full = bottom - top
   st.forEach((d, i) => {
     const x0 = i * colW + (colW - barW) / 2
     const isToday = d.date === ymd(now)
     const bgp = new Path()
-    bgp.addRoundedRect(new Rect(x0, top, barW, full), 4, 4)
+    bgp.addRoundedRect(new Rect(x0, top, barW, full), fs * 0.35, fs * 0.35)
     dc.addPath(bgp); dc.setFillColor(col(t.track)); dc.fillPath()
     let on = d.on, off = d.off, unk = d.unk
     if (!d.live) {
@@ -1040,16 +1077,17 @@ function weekImage(st, now, w, h) {
       const hh = full * m / 1440
       const p = new Path()
       // частина «без світла» вужча — щоб у тонованому режимі iOS відрізнялась від «світло було»
-      p.addRoundedRect(new Rect(x0 + barW * (1 - k) / 2, y - hh, barW * k, hh), 3, 3)
+      const rad = Math.min(fs * 0.35, hh / 2)
+      p.addRoundedRect(new Rect(x0 + barW * (1 - k) / 2, y - hh, barW * k, Math.max(0.5, hh - 1.5)), rad, rad)
       dc.addPath(p); dc.setFillColor(c); dc.fillPath()
       y -= hh
     }
     dc.setTextAlignedCenter()
     if (on + off > 0) {
-      dc.setFont(Font.boldSystemFont(h * 0.1)); dc.setTextColor(col(t.sub))
+      dc.setFont(Font.boldSystemFont(fs)); dc.setTextColor(col(t.sub))
       dc.drawTextInRect(`${Math.round(on / 60)}г`, new Rect(x0 - 6, 0, barW + 12, top))
     }
-    dc.setFont(isToday ? Font.boldSystemFont(h * 0.1) : Font.systemFont(h * 0.1))
+    dc.setFont(isToday ? Font.boldSystemFont(fs) : Font.systemFont(fs))
     dc.setTextColor(isToday ? new Color(t.text) : col(t.muted))
     dc.drawTextInRect(DAY_NAMES[d.d0.getDay()], new Rect(x0 - 6, bottom + 2, barW + 12, h - bottom))
   })
@@ -1082,13 +1120,13 @@ function chip(stack, ui, size) {
   c.cornerRadius = 8
   c.backgroundColor = ui.emergency ? new Color("#EF4444", 0.25) : app.look.light ? new Color("#000000", 0.08) : new Color("#FFFFFF", 0.1)
   if (ui.emergency) { c.borderColor = new Color("#F87171", 0.5); c.borderWidth = 1 }
-  text(c, ui.chip, Font.semiboldSystemFont(size), ui.emergency ? new Color(app.look.light ? "#B91C1C" : "#FFD4D4") : col(T().sub))
+  text(c, ui.chip.replace("Ще сьогодні: ", "Ще ").replace("Екстрені відключення", "Екстрені відкл."), Font.semiboldSystemFont(size), ui.emergency ? new Color(app.look.light ? "#B91C1C" : "#FFD4D4") : col(T().sub))
 }
 
 const compact = s => s.replace("Хоча за графіком немає до", "графік: немає до").replace("За графіком увімкнуть о", "увімкнуть о")
   .replace("Позапланово. Далі:", "далі:").replace("Відключення:", "відкл.").replace("Сьогодні без відключень", "без відключень")
 
-function topBlock(w, snap, ui, now, ringSize, titleSize) {
+function topBlock(w, snap, ui, now, ringSize, titleSize, updated) {
   const t = T()
   const acc = accentOf(ui)
   const multi = app.profiles.length > 1
@@ -1104,8 +1142,12 @@ function topBlock(w, snap, ui, now, ringSize, titleSize) {
   c.addSpacer(4)
   text(c, ui.next, Font.semiboldSystemFont(13), ui.offSchedule ? new Color(t.amber) : acc)
   c.addSpacer(6)
-  chip(c, ui, 11)
-  row.addSpacer()
+  // плашка ліворуч, час оновлення праворуч (жовтий із «!», якщо щось не завантажилось)
+  const last = c.addStack()
+  last.centerAlignContent()
+  chip(last, ui, 11)
+  last.addSpacer()
+  text(last, updated, Font.systemFont(11), (snap.errors || []).length ? new Color(t.amber) : col(t.faint))
 }
 
 function buildWidget(snap, family) {
@@ -1152,14 +1194,15 @@ function buildWidget(snap, family) {
     top.addSpacer()
     w.addSpacer(6)
     text(w, app.profiles.length > 1 ? `${ui.title} · ${cfg.name}` : ui.title, Font.boldSystemFont(17), new Color(t.text))
-    text(w, ui.countdown ? `${timerText(ui.countdown.m)} ${ui.countdown.label}` : compact(ui.next), Font.semiboldSystemFont(13), acc)
+    text(w, ui.countdown ? `${timerText(ui.countdown.m)} ${ui.countdown.label}` : compact(ui.next), Font.semiboldSystemFont(13), ui.offSchedule ? new Color(t.amber) : acc)
     // у малому напругу показуємо лише коли вона не в нормі
     const vs = snap.volt && voltState(snap.volt.v) !== "ok" ? voltLabel(snap) : null
     text(w, ui.emergency ? ui.chip : [vs, ui.sub].filter(Boolean).join(" · "), Font.systemFont(11), ui.emergency ? new Color(t.amber) : col(t.sub), 2)
   } else if (family === "large" || family === "extraLarge") {
     w.setPadding(14, 14, 12, 14)
-    topBlock(w, snap, ui, now, 110, 23)
+    topBlock(w, snap, ui, now, 110, 23, updated)
     w.addSpacer(12)
+    const cw = contentWidth()
     for (const [label, day, dimBefore] of [
       ["Сьогодні", snap.today && snap.today.date === ymd(now) ? snap.today : null, now.getHours() * 60 + now.getMinutes()],
       ["Завтра", snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null, null],
@@ -1170,8 +1213,8 @@ function buildWidget(snap, family) {
       l.size = new Size(62, 0)
       text(l, label, Font.semiboldSystemFont(11), col(t.sub))
       if (day && (day.ranges.length || day.status === "ScheduleApplies")) {
-        const b = r.addImage(barImage(day, 480, 14, dimBefore))
-        b.imageSize = new Size(240, 12)
+        const b = r.addImage(barImage(day, cw - 62, 15, dimBefore))
+        b.imageSize = new Size(cw - 62, 15)
       } else text(r, day && day.status === "EmergencyShutdowns" ? "екстрені відключення" : "графік ще не опубліковано", Font.systemFont(11), col(t.faint))
       r.addSpacer()
       w.addSpacer(6)
@@ -1180,19 +1223,20 @@ function buildWidget(snap, family) {
     const st = dayStats(snap.events || hist.events, snap.schedHist || hist.schedHist, now, 7, !!cfg.channel)
     w.addSpacer(6)
     text(w, weekTitle(st), Font.semiboldSystemFont(12), col(t.muted))
-    w.addSpacer(4)
-    const wi = w.addImage(weekImage(st, now, 600, 200))
-    wi.imageSize = new Size(300, 100)
+    w.addSpacer(6)
+    // стовпчики заповнюють решту висоти (великий віджет майже квадратний)
+    const wh = Math.min(150, Math.max(80, Math.round((cw + 28) * 1.04 - 212)))
+    const wi = w.addImage(weekImage(st, now, cw * 2, wh * 2))
+    wi.imageSize = new Size(cw, wh)
     wi.centerAlignImage()
     w.addSpacer()
-    const b = w.addStack()
-    b.addSpacer()
-    text(b, updated, Font.systemFont(11), col(t.faint))
   } else {
     w.setPadding(12, 14, 10, 14)
-    topBlock(w, snap, ui, now, 88, 21)
+    topBlock(w, snap, ui, now, 88, 21, updated)
     w.addSpacer()
-    // Сьогодні / Завтра: смужки одна під одною (підписи однакової ширини), час оновлення — праворуч унизу
+    // Сьогодні / Завтра на всю ширину, години — між ними: читаються для обох смуг
+    const bw = contentWidth() - 58
+    const has = d => d && (d.ranges.length || d.status === "ScheduleApplies")
     const rows = [
       ["Сьогодні", snap.today && snap.today.date === ymd(now) ? snap.today : null, now.getHours() * 60 + now.getMinutes()],
       ["Завтра", snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null, null],
@@ -1201,31 +1245,29 @@ function buildWidget(snap, family) {
       const r = w.addStack()
       r.centerAlignContent()
       const l = r.addStack()
-      l.size = new Size(54, 0)
+      l.size = new Size(58, 0)
       text(l, label, Font.systemFont(11), col(t.muted))
-      if (day && (day.ranges.length || day.status === "ScheduleApplies")) {
-        const b = r.addImage(barImage(day, 300, 8, dimBefore))
-        b.imageSize = new Size(180, 6)
+      l.addSpacer()
+      if (has(day)) {
+        const b = r.addImage(barImage(day, bw, 10, dimBefore))
+        b.imageSize = new Size(bw, 10)
       } else {
         text(r, day && day.status === "EmergencyShutdowns" ? "екстрені відключення" : "графік ще не опубліковано", Font.systemFont(11), col(t.faint))
       }
       r.addSpacer()
-      if (i === rows.length - 1) text(r, updated, Font.systemFont(11), col(t.faint))
-      else w.addSpacer(3)
+      if (i === 0 && rows.some(([, d]) => has(d))) {
+        // 00 / 06 / 12 / 18 — кожна з початку своєї чверті доби
+        const tr = w.addStack()
+        tr.addSpacer(58)
+        for (const h of ["00", "06", "12", "18"]) {
+          const c = tr.addStack()
+          c.size = new Size(bw / 4, 0)
+          text(c, h, Font.systemFont(8), col(t.faint))
+          c.addSpacer()
+        }
+        tr.addSpacer()
+      } else if (i === 0) w.addSpacer(3)
     })
-    // години під смужками: 00 / 06 / 12 / 18 — кожна з початку своєї чверті доби
-    if (rows.some(([, d]) => d && (d.ranges.length || d.status === "ScheduleApplies"))) {
-      w.addSpacer(1)
-      const tr = w.addStack()
-      tr.addSpacer(54)
-      for (const h of ["00", "06", "12", "18"]) {
-        const c = tr.addStack()
-        c.size = new Size(45, 0)
-        text(c, h, Font.systemFont(8), col(t.faint))
-        c.addSpacer()
-      }
-      tr.addSpacer()
-    }
   }
 
   // наступне оновлення: частіше при екстрених і перед зміною за графіком

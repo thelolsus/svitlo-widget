@@ -16,7 +16,10 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -51,7 +54,7 @@
                     <TextView
                         android:id="@+id/status"
                         android:layout_width="0dp"
-                        android:layout_height="30dp"
+                        android:layout_height="27dp"
                         android:layout_weight="1"
                         android:autoSizeMaxTextSize="21sp"
                         android:autoSizeMinTextSize="13sp"
@@ -63,17 +66,17 @@
                         android:text="Завантаження…"
                         android:textColor="#FFFFFF" />
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/settings"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="14dp"
+                        android:layout_width="36dp"
+                        android:layout_height="27dp"
+                        android:contentDescription="Відкрити застосунок"
+                        android:paddingStart="16dp"
                         android:paddingTop="2dp"
                         android:paddingEnd="2dp"
-                        android:paddingBottom="8dp"
-                        android:text="⚙"
-                        android:textColor="#99FFFFFF"
-                        android:textSize="18sp" />
+                        android:paddingBottom="7dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_gear" />
                 </LinearLayout>
 
                 <TextView
@@ -81,6 +84,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
+                    android:includeFontPadding="false"
                     android:maxLines="1"
                     android:textColor="#B3FFFFFF"
                     android:textSize="12sp" />
@@ -88,8 +92,8 @@
                 <TextView
                     android:id="@+id/next"
                     android:layout_width="match_parent"
-                    android:layout_height="19dp"
-                    android:layout_marginTop="3dp"
+                    android:layout_height="18dp"
+                    android:layout_marginTop="2dp"
                     android:autoSizeMaxTextSize="13sp"
                     android:autoSizeMinTextSize="10sp"
                     android:autoSizeTextType="uniform"
@@ -99,186 +103,213 @@
                     android:maxLines="1"
                     android:textColor="#4ADE80" />
 
-                <TextView
-                    android:id="@+id/chip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/chip_neutral"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
-                    android:paddingStart="8dp"
-                    android:paddingTop="2dp"
-                    android:paddingEnd="8dp"
-                    android:paddingBottom="3dp"
-                    android:textColor="#DDFFFFFF"
-                    android:textSize="11sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Сьогодні / Завтра: дві смужки, вирівняні одна під одною; час оновлення — праворуч -->
-        <LinearLayout
-            android:id="@+id/bottom"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
+                <!-- плашка ліворуч, час оновлення праворуч -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/today_label"
-                        android:layout_width="54dp"
-                        android:layout_height="wrap_content"
-                        android:maxLines="1"
-                        android:text="Сьогодні"
-                        android:textColor="#80FFFFFF"
-                        android:textSize="11sp" />
-
-                    <ImageView
-                        android:id="@+id/today_bar"
-                        android:layout_width="0dp"
-                        android:layout_height="7dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:contentDescription="Графік на сьогодні"
-                        android:scaleType="fitXY" />
-
-                    <TextView
-                        android:id="@+id/today_none"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textColor="#66FFFFFF"
-                        android:textSize="11sp"
-                        android:visibility="gone" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/tomorrow_label"
-                        android:layout_width="54dp"
-                        android:layout_height="wrap_content"
-                        android:maxLines="1"
-                        android:text="Завтра"
-                        android:textColor="#80FFFFFF"
-                        android:textSize="11sp" />
-
-                    <ImageView
-                        android:id="@+id/tomorrow_bar"
-                        android:layout_width="0dp"
-                        android:layout_height="7dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:contentDescription="Графік на завтра"
-                        android:scaleType="fitXY" />
-
-                    <TextView
-                        android:id="@+id/tomorrow_none"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textColor="#66FFFFFF"
-                        android:textSize="11sp"
-                        android:visibility="gone" />
-                </LinearLayout>
-
-                <!-- години під смужками: 00 / 06 / 12 / 18 — кожна мітка з початку своєї чверті доби -->
-                <LinearLayout
-                    android:id="@+id/ticks"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
-                    android:orientation="horizontal">
-
-                    <FrameLayout
-                        android:layout_width="54dp"
-                        android:layout_height="1dp" />
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
                         android:orientation="horizontal">
 
                         <TextView
-                            android:id="@+id/tick0"
-                            android:layout_width="0dp"
+                            android:id="@+id/chip"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:includeFontPadding="false"
+                            android:background="@drawable/chip_neutral"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
                             android:maxLines="1"
-                            android:text="00"
-                            android:textColor="#55FFFFFF"
-                            android:textSize="8sp" />
+                            android:paddingStart="8dp"
+                            android:paddingTop="2dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="3dp"
+                            android:textColor="#DDFFFFFF"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/updated_box"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="8dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="2dp"
+                        android:paddingBottom="2dp">
+
+                        <ImageView
+                            android:id="@+id/updated_icon"
+                            android:layout_width="12dp"
+                            android:layout_height="12dp"
+                            android:layout_marginEnd="3dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_refresh" />
+
                         <TextView
-                            android:id="@+id/tick1"
-                            android:layout_width="0dp"
+                            android:id="@+id/updated"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:text="06"
-                            android:textColor="#55FFFFFF"
-                            android:textSize="8sp" />
-                        <TextView
-                            android:id="@+id/tick2"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="12"
-                            android:textColor="#55FFFFFF"
-                            android:textSize="8sp" />
-                        <TextView
-                            android:id="@+id/tick3"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="18"
-                            android:textColor="#55FFFFFF"
-                            android:textSize="8sp" />
+                            android:textColor="#66FFFFFF"
+                            android:textSize="11sp" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
+        </LinearLayout>
 
-            <TextView
-                android:id="@+id/updated"
-                android:layout_width="wrap_content"
+        <!-- Сьогодні / Завтра на всю ширину, години — між ними: читаються для обох смуг -->
+        <LinearLayout
+            android:id="@+id/bottom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingStart="12dp"
-                android:paddingTop="8dp"
-                android:layout_gravity="bottom"
-                android:textColor="#66FFFFFF"
-                android:textSize="11sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/today_label"
+                    android:layout_width="58dp"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="Сьогодні"
+                    android:textColor="#80FFFFFF"
+                    android:textSize="11sp" />
+
+                <ImageView
+                    android:id="@+id/today_bar"
+                    android:layout_width="0dp"
+                    android:layout_height="11dp"
+                    android:layout_weight="1"
+                    android:contentDescription="Графік: сьогодні"
+                    android:scaleType="fitXY" />
+
+                <TextView
+                    android:id="@+id/today_none"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#66FFFFFF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- кожна мітка — з початку своєї чверті доби -->
+            <LinearLayout
+                android:id="@+id/ticks"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:orientation="horizontal">
+
+                <FrameLayout
+                    android:layout_width="58dp"
+                    android:layout_height="1dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tick0"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="00"
+                        android:textColor="#55FFFFFF"
+                        android:textSize="9sp" />
+
+                    <TextView
+                        android:id="@+id/tick1"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="06"
+                        android:textColor="#55FFFFFF"
+                        android:textSize="9sp" />
+
+                    <TextView
+                        android:id="@+id/tick2"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="12"
+                        android:textColor="#55FFFFFF"
+                        android:textSize="9sp" />
+
+                    <TextView
+                        android:id="@+id/tick3"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="18"
+                        android:textColor="#55FFFFFF"
+                        android:textSize="9sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tomorrow_label"
+                    android:layout_width="58dp"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="Завтра"
+                    android:textColor="#80FFFFFF"
+                    android:textSize="11sp" />
+
+                <ImageView
+                    android:id="@+id/tomorrow_bar"
+                    android:layout_width="0dp"
+                    android:layout_height="11dp"
+                    android:layout_weight="1"
+                    android:contentDescription="Графік: завтра"
+                    android:scaleType="fitXY" />
+
+                <TextView
+                    android:id="@+id/tomorrow_none"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#66FFFFFF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

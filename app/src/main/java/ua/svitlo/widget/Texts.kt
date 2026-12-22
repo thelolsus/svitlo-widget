@@ -98,6 +98,33 @@ object Texts {
         return "з ${time(s, now)} · ${duration(Duration.between(s, now))}"
     }
 
+    /** Для малого віджета: лише скільки часу триває стан — дата «з 14.12 21:04» туди не влазить. */
+    fun subShort(ui: UiState, snap: Snapshot?, now: ZonedDateTime): String {
+        val s = snap?.since?.takeIf { ui.live } ?: return ui.sub
+        val m = Duration.between(s, now).toMinutes().coerceAtLeast(0)
+        return "вже " + if (m < 1440) hours(m.toInt()) else duration(m)
+    }
+
+    private val nextRe = Regex("""відкл\. (завтра )?(\d{2}:\d{2})–\d{2}:\d{2}""")
+
+    /** Рядок «далі» для малого віджета, коли таймер уже в колі: «відкл. о 07:30», «світло о 15:30», «поза графіком». */
+    fun smallNext(ui: UiState): String {
+        if (ui.offSchedule) return "поза графіком"
+        val c = compact(ui.next)
+        nextRe.matchEntire(c)?.let { return (if (it.groupValues[1].isEmpty()) "відкл. о " else "завтра о ") + it.groupValues[2] }
+        return c.replace(Regex("^[Уу]вімкнуть о "), "світло о ")
+    }
+
+    /** Плашка на віджеті поруч із часом оновлення — коротше, ніж у застосунку. */
+    fun chipShort(chip: String): String = chip.replace("Ще сьогодні: ", "Ще ").replace("Екстрені відключення", "Екстрені відкл.")
+
+    /** Години без світла для застосунку: проміжки або чому їх немає. */
+    fun offHours(day: DaySchedule?): String = when {
+        day == null -> "графік ще не опубліковано"
+        day.ranges.isEmpty() -> statusLabel(day.status) ?: "без відключень"
+        else -> day.ranges.joinToString(", ") { "${hhmm(it.start)}–${hhmm(it.end)}" + if (it.possible) " (можливо)" else "" }
+    }
+
     /** «7 год», «7,5 год», «40 хв» — до пів години. */
     fun hours(min: Int): String {
         if (min < 60) return "$min хв"

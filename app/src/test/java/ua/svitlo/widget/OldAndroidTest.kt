@@ -51,6 +51,7 @@ class OldAndroidTest {
             val v = Widgets.build(ctx, 0, size).apply(ctx, FrameLayout(ctx))
             assertTrue(v.width >= 0)
         }
+        Widgets.build(ctx, 0, WSize.MEDIUM, ringDp = 140).apply(ctx, FrameLayout(ctx)) // просторий середній
         Widgets.renderAll(ctx)
         Sched.scheduleNext(ctx)
     }

@@ -59,18 +59,20 @@ class RenderPreviewTest {
         return out
     }
 
-    private fun shot(name: String, channel: String, s: Snapshot?, group: String = "1.1", size: WSize = WSize.MEDIUM) {
+    private fun shot(name: String, channel: String, s: Snapshot?, group: String = "1.1", size: WSize = WSize.MEDIUM, dp: Pair<Int, Int>? = null) {
         val p = Prefs(ctx)
         p.channel = channel
         p.group = group
         p.snapshot = s
         p.regionKey = "kyiv"
         val d = ctx.resources.displayMetrics.density
-        val w = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 180; else -> 320 }) * d).toInt()
-        val h = ((when (size) { WSize.TINY -> 64; WSize.SMALL -> 70; WSize.MEDIUM -> 150; WSize.LARGE -> 340 }) * d).toInt()
+        val wDp = dp?.first ?: when (size) { WSize.TINY -> 64; WSize.SMALL -> 180; else -> 320 }
+        val hDp = dp?.second ?: when (size) { WSize.TINY -> 64; WSize.SMALL -> 70; WSize.MEDIUM -> 150; WSize.LARGE -> 340 }
+        val w = (wDp * d).toInt()
+        val h = (hDp * d).toInt()
         val frame = FrameLayout(ctx)
         frame.setBackgroundColor(Color.rgb(40, 60, 90))
-        val v: View = Widgets.build(ctx, p.pid, size).apply(ctx, frame)
+        val v: View = Widgets.build(ctx, p.pid, size, weekH = Widgets.weekHeight(wDp, hDp), ringDp = Widgets.ringDp(wDp, hDp)).apply(ctx, frame)
         frame.addView(v, FrameLayout.LayoutParams(w, h).apply { setMargins(40, 40, 40, 40) })
         frame.measure(View.MeasureSpec.makeMeasureSpec(w + 80, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h + 80, View.MeasureSpec.EXACTLY))
         frame.layout(0, 0, w + 80, h + 80)
@@ -113,6 +115,19 @@ class RenderPreviewTest {
         shot("17_tiny_none", "", null, group = "", size = WSize.TINY)
         s.centerTimer = true
         shot("11_medium_timer", "svitlobot_x", snap(true, false))
+        // як на телефоні користувача: розходиться з графіком, завтра ще немає, дві адреси дають довгий заголовок
+        val now = ZonedDateTime.now(KYIV)
+        val nm = now.hour * 60 + now.minute
+        val around = DaySchedule(now.toLocalDate(), listOf(Range(maxOf(0, nm - 60), minOf(1440, nm + 90))), "ScheduleApplies", "yasno")
+        val real = snap(true, false).copy(
+            today = around, tomorrow = DaySchedule(now.toLocalDate().plusDays(1), emptyList(), "WaitingForSchedule", "yasno"),
+            since = now.minusMinutes(490), errors = listOf("ДТЕК: timeout"),
+        )
+        shot("18_phone_medium", "svitlobot_x", real, dp = 401 to 212)
+        shot("18_phone_medium_bars", "svitlobot_x", snap(false, true), dp = 401 to 212)
+        shot("18_tall_narrow", "svitlobot_x", real, dp = 330 to 212)
+        shot("18_phone_large", "svitlobot_x", real, size = WSize.LARGE, dp = 348 to 390)
+        shot("18_phone_small", "svitlobot_x", real, size = WSize.SMALL, dp = 156 to 77)
         s.lightTheme = true
         s.opacity = 90
         shot("12_medium_light_timer", "svitlobot_x", snap(false, false))
@@ -237,7 +252,15 @@ class RenderPreviewTest {
         renderActivity(main, "6_app")
         main.findViewById<View>(R.id.stats_m).performClick()
         renderActivity(main, "6_app_month")
+        p.snapshot = snap(false, true).copy(checked = listOf("канал", "Yasno", "ДТЕК"), why = listOf("ДТЕК: статус графіка — екстрені відключення"))
+        renderActivity(org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get(), "6_app_emergency")
         renderActivity(org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get(), "6_settings")
+        // усе дозволено — картка дозволів згортається в один рядок
+        org.robolectric.Shadows.shadowOf(ctx as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.os.PowerManager::class.java)).setIgnoringBatteryOptimizations(ctx.packageName, true)
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        android.provider.Settings.Secure.putString(ctx.contentResolver, "enabled_notification_listeners", android.content.ComponentName(ctx, TgNotifyService::class.java).flattenToString())
+        renderActivity(org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get(), "6_settings_ok")
         renderActivity(org.robolectric.Robolectric.buildActivity(HomeActivity::class.java).setup().get(), "6_home")
     }
 

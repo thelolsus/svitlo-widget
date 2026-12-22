@@ -52,7 +52,7 @@ open class MainActivity : Activity() {
     private var statsDays = 7
     private var shownChannelPid = -1
 
-    private lateinit var attention: TextView
+    private lateinit var attention: View
     private lateinit var address: TextView
     private lateinit var groupInfo: TextView
     private lateinit var channel: EditText
@@ -109,10 +109,12 @@ open class MainActivity : Activity() {
         findViewById<Button>(R.id.find_channel).setOnClickListener { open("https://svitlobot.in.ua/map") }
         val openSettings = View.OnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         if (setupMode) {
-            findViewById<TextView>(R.id.title).text = "🏠 Мій будинок"
+            Ui.icon(findViewById(R.id.title), R.drawable.ic_home, "Мій будинок", Ui.GREEN, 26)
             findViewById<TextView>(R.id.subtitle).text = "Адреса, група і канал СвітлоБота"
-            findViewById<TextView>(R.id.settings_btn).apply { text = "←"; contentDescription = "Назад"; setOnClickListener { finish() } }
+            findViewById<TextView>(R.id.settings_btn).apply { Ui.icon(this, R.drawable.ic_back, ""); contentDescription = "Назад"; setOnClickListener { finish() } }
         } else {
+            Ui.icon(findViewById(R.id.title), R.drawable.ic_bolt, "Світло", Ui.AMBER, 26)
+            Ui.icon(findViewById(R.id.settings_btn), R.drawable.ic_gear, "", size = 20)
             findViewById<View>(R.id.settings_btn).setOnClickListener(openSettings)
         }
         findViewById<View>(R.id.perm_fix).setOnClickListener(openSettings)
@@ -125,6 +127,10 @@ open class MainActivity : Activity() {
         }
         Notifier.ensureChannels(this)
         checkUpdate(manual = false)
+        Ui.icon(findViewById(R.id.pin), R.drawable.ic_add, "Віджет")
+        Ui.icon(findViewById(R.id.share), R.drawable.ic_share, "Поділитися")
+        Ui.icon(findViewById(R.id.sources_check), R.drawable.ic_refresh, "Перевірити")
+        Ui.icon(findViewById(R.id.sources_copy), R.drawable.ic_copy, "Скопіювати")
         findViewById<Button>(R.id.pin).setOnClickListener { pinWidget() }
         findViewById<Button>(R.id.sources_check).setOnClickListener { toast("Перевіряю…"); refresh() }
         findViewById<Button>(R.id.sources_copy).setOnClickListener { copyDiagnostics() }
@@ -242,7 +248,11 @@ open class MainActivity : Activity() {
     private fun updateUi() {
         val c = cfg
         val r = c.regionDef
-        findViewById<TextView>(R.id.profile_btn).text = "📍 ${c.name} ▾"
+        Ui.icon(findViewById(R.id.profile_btn), R.drawable.ic_place, c.name, Ui.GREEN, 16, after = R.drawable.ic_more)
+        if (!setupMode) findViewById<TextView>(R.id.subtitle).text = listOfNotNull(
+            c.group.takeIf { it.isNotBlank() }?.let { "Група $it" },
+            r?.title,
+        ).joinToString(" · ").ifEmpty { "Відключення у твоєму будинку" }
         findViewById<TextView>(R.id.address_label).text = c.name.uppercase()
         // поле каналу оновлюємо лише при зміні адреси — інакше фонове оновлення стирало б недописане посилання
         if (shownChannelPid != c.pid) {
@@ -264,9 +274,7 @@ open class MainActivity : Activity() {
             r == RegionDef.OTHER -> "Встав канал СвітлоБота нижче — група визначиться сама"
             else -> "Натисни «Вибрати область і адресу»"
         }
-        val em = Texts.emergencyCheck(c.snapshot, ZonedDateTime.now(KYIV), r?.lookupName)
-        attention.visibility = if (em == null) View.GONE else View.VISIBLE
-        attention.text = em ?: ""
+        showAttention(c)
         attention.setOnClickListener { toast("Перевіряю…"); refresh() }
         if (setupMode) attention.visibility = View.GONE
         findViewById<View>(R.id.setup_block).visibility = if (setupMode) View.VISIBLE else View.GONE
@@ -277,6 +285,40 @@ open class MainActivity : Activity() {
         showNow(c)
         showStats(c)
         showInfo(c.snapshot)
+    }
+
+    /** Екстрені: перший рядок — заголовок, останній — коли й де перевірено, між ними — подробиці. Жовта лише коли екстрені є. */
+    private fun showAttention(c: Prefs) {
+        val lines = Texts.emergencyCheck(c.snapshot, ZonedDateTime.now(KYIV), c.regionDef?.lookupName)?.lines()
+        attention.visibility = if (lines == null) View.GONE else View.VISIBLE
+        if (lines == null) return
+        attention.setBackgroundResource(if (Texts.isEmergency(c.snapshot)) R.drawable.notice else R.drawable.card)
+        findViewById<TextView>(R.id.attention_title).text = Ui.marks(lines.first())
+        findViewById<TextView>(R.id.attention_text).apply {
+            text = lines.drop(1).dropLast(1).joinToString("\n").replace(Regex("\n{2,}"), "\n").trim()
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+        findViewById<TextView>(R.id.attention_meta).text = lines.last().replaceFirstChar { it.uppercase() }
+            .replace("натисни, щоб перевірити зараз", "перевірити ще раз\u00A0›")
+    }
+
+    /** «03:00–06:30, 12:00–18:30»: минуле бліде, поточне відключення — червоним. */
+    private fun hoursText(day: DaySchedule?, nowMin: Int?): CharSequence {
+        val sb = android.text.SpannableStringBuilder(Texts.offHours(day))
+        fun paint(color: Int, from: Int, to: Int) =
+            sb.setSpan(android.text.style.ForegroundColorSpan(color), from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (day == null || day.ranges.isEmpty()) {
+            paint(col(R.color.muted), 0, sb.length)
+            return sb
+        }
+        if (nowMin == null) return sb
+        var at = 0
+        for ((r, part) in day.ranges.zip(sb.toString().split(", "))) {
+            if (nowMin >= r.end) paint(col(R.color.hint), at, at + part.length)
+            else if (nowMin >= r.start) paint(Ui.RED, at, at + part.length)
+            at += part.length + 2
+        }
+        return sb
     }
 
     /** Картка «Зараз»: те саме, що на віджеті, але просторіше. */
@@ -318,7 +360,7 @@ open class MainActivity : Activity() {
             setBackgroundResource(if (ui.emergency) R.drawable.chip_red else R.drawable.chip_neutral)
         }
         findViewById<ImageView>(R.id.now_days).setImageBitmap(Widgets.days(snap, now, Theme.DARK))
-        findViewById<TextView>(R.id.now_sources).text = Texts.sourcesLine(snap, now)
+        findViewById<TextView>(R.id.now_sources).text = Ui.marks(Texts.sourcesLine(snap, now))
     }
 
     private fun showStats(c: Prefs) {
@@ -327,7 +369,7 @@ open class MainActivity : Activity() {
         for ((id, n) in listOf(R.id.stats_w to 7, R.id.stats_m to 30)) {
             findViewById<TextView>(id).apply {
                 setTextColor(col(if (n == statsDays) R.color.text else R.color.muted))
-                alpha = if (n == statsDays) 1f else 0.7f
+                if (n == statsDays) setBackgroundResource(R.drawable.seg_on) else background = null
             }
         }
         val stats = Stats.days(c.events, c.schedHistory, now, statsDays, live)
@@ -360,7 +402,7 @@ open class MainActivity : Activity() {
         val text = listOfNotNull(
             "Світло ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}",
             Texts.sourcesText(snap, now),
-            info.text.toString().ifBlank { null },
+            diagText(snap).ifBlank { null },
             snap?.errors?.takeIf { it.isNotEmpty() }?.joinToString("\n", prefix = "Технічно:\n"),
         ).joinToString("\n\n")
         (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
@@ -371,12 +413,20 @@ open class MainActivity : Activity() {
     private fun showInfo(snap: Snapshot?) {
         val src = Texts.sourcesText(snap, ZonedDateTime.now(KYIV))
         findViewById<View>(R.id.sources_card).visibility = if (src == null) View.GONE else View.VISIBLE
-        findViewById<TextView>(R.id.sources_text).text = src ?: ""
-        if (snap == null) {
-            info.text = ""
-            return
-        }
+        findViewById<TextView>(R.id.sources_text).text = Ui.marks(src ?: "")
+        findViewById<View>(R.id.hours_card).visibility = if (setupMode || snap == null || !cfg.configured) View.GONE else View.VISIBLE
+        if (snap == null) return
         val now = ZonedDateTime.now(KYIV)
+        val date = now.toLocalDate()
+        findViewById<TextView>(R.id.hours_today).text = hoursText(snap.today?.takeIf { it.date == date }, now.hour * 60 + now.minute)
+        findViewById<TextView>(R.id.hours_tomorrow).text = hoursText(snap.tomorrow?.takeIf { it.date == date.plusDays(1) }, null)
+        info.text = extraText(snap, now)
+        info.visibility = if (info.text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    /** Для «Скопіювати»: графік із джерелами (yasno / dtek / tg) і решта подробиць. */
+    private fun diagText(snap: Snapshot?): String {
+        if (snap == null) return ""
         val sb = StringBuilder()
         fun day(name: String, d: DaySchedule?) {
             sb.append(name).append(": ")
@@ -390,6 +440,12 @@ open class MainActivity : Activity() {
         }
         day("Сьогодні", snap.today)
         day("Завтра", snap.tomorrow)
+        return (sb.toString() + extraText(snap, ZonedDateTime.now(KYIV))).trim()
+    }
+
+    /** Напруга, наступне з каналу, оголошення, пауза каналу — рядками, порожньо, якщо сказати нічого. */
+    private fun extraText(snap: Snapshot, now: ZonedDateTime): String {
+        val sb = StringBuilder()
         snap.tgNext?.let { sb.append("СвітлоБот: ").append(it).append('\n') }
         snap.volt?.let { v ->
             val st = when (v.state) { "low" -> "низька"; "high" -> "висока"; else -> "у нормі" }
@@ -405,7 +461,7 @@ open class MainActivity : Activity() {
                 sb.append("Канал: після ").append(Texts.time(snap.since, now)).append(" про відключення не писав, тож світло є.\n")
             }
         }
-        info.text = sb.toString().trim()
+        return sb.toString().trim()
     }
 
     // ---------- автооновлення ----------
