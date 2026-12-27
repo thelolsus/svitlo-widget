@@ -68,7 +68,7 @@ class TgNotifyService : NotificationListenerService() {
         for (cfg in Prefs.all(this)) {
             if (cfg.channel.isBlank()) continue
             val texts = Parser.matchNotification(n, cfg.channelTitle.ifBlank { null }) ?: continue
-            val ev = Parser.lastPowerEvent(texts.map { Parser.TgMsg(time, it) })
+            val ev = Parser.notifEvent(n, texts, time)
             if (ev != null) {
                 val prev = cfg.snapshot ?: Snapshot.EMPTY
                 if (prev.since == null || !prev.since.isAfter(ev.at)) {
@@ -84,22 +84,26 @@ class TgNotifyService : NotificationListenerService() {
         }
     }
 
-    private fun extract(n: Notification): Parser.TgNotif {
-        val e = n.extras
-        val title = e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
-            ?: e.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val texts = mutableListOf<String>()
-        @Suppress("DEPRECATION")
-        e.getParcelableArray(Notification.EXTRA_MESSAGES)?.forEach { b ->
-            (b as? Bundle)?.getCharSequence("text")?.let { texts += it.toString() }
-        }
-        e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { texts += it.toString() }
-        e.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { texts += it.toString() }
-        e.getCharSequence(Notification.EXTRA_TEXT)?.let { texts += it.toString() }
-        return Parser.TgNotif(title, texts.distinct())
-    }
-
     companion object {
+        internal fun extract(n: Notification): Parser.TgNotif {
+            val e = n.extras
+            val title = e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+                ?: e.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val texts = mutableListOf<String>()
+            val times = HashMap<String, Long>()
+            @Suppress("DEPRECATION")
+            e.getParcelableArray(Notification.EXTRA_MESSAGES)?.forEach { b ->
+                val m = b as? Bundle ?: return@forEach
+                val t = m.getCharSequence("text")?.toString() ?: return@forEach
+                texts += t
+                m.getLong("time").takeIf { it > 0 }?.let { times[t] = it }
+            }
+            e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { texts += it.toString() }
+            e.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { texts += it.toString() }
+            e.getCharSequence(Notification.EXTRA_TEXT)?.let { texts += it.toString() }
+            return Parser.TgNotif(title, texts.distinct(), times)
+        }
+
         val TELEGRAM = setOf(
             "org.telegram.messenger",
             "org.telegram.messenger.web",

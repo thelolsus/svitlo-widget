@@ -6,7 +6,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 19
+const VERSION = 20
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -19,11 +19,15 @@ const REGIONS = [
   { key: "kyiv-region", title: "Київська область", yasno: null, dtek: "kyiv-region", loe: false, lookup: "https://www.dtek-krem.com.ua/ua/shutdowns" },
   { key: "odesa", title: "Одеса та область", yasno: null, dtek: "odesa", loe: false, lookup: "https://www.dtek-oem.com.ua/ua/shutdowns" },
   { key: "lviv", title: "Львівська область", yasno: null, dtek: null, loe: true, lookup: "https://poweron.loe.lviv.ua/" },
+  { key: "chernihiv", title: "Чернігівська область", yasno: null, dtek: "chernihiv", label: "обленерго", loe: false, lookup: "https://chernihivoblenergo.com.ua/blackouts" },
   { key: "other", title: "Інша область", yasno: null, dtek: null, loe: false, lookup: null },
 ]
 const regionByKey = k => REGIONS.find(r => r.key === k) || null
+// чий графік у файлі outage-data-ua: там є не лише ДТЕК
+const dtekLabel = reg => (reg && reg.label) || "ДТЕК"
 
 function guessRegion(text) {
+  if (text.includes("Чернігівобленерго")) return "chernihiv" // «Графік відключень світла від Чернігівобленерго на сьогодні»
   if (/Київська\s+обл/.test(text)) return "kyiv-region"
   if (text.includes("м. Київ")) return "kyiv"
   // канали-групи без адреси в постах: «…у Бучанському районі», «на Київщині»
@@ -166,15 +170,95 @@ function eventOf(m) {
   }
 }
 
+// За часом самої події, а не поста: адмін може ще раз переслати старий пост.
+// «Зникло» і «з'явилося» в одну хвилину — вірний пізніший пост.
 function lastPowerEvent(msgs) {
-  for (let i = msgs.length - 1; i >= 0; i--) { const e = eventOf(msgs[i]); if (e) return e }
-  return null
+  let best = null
+  for (const m of msgs) { const e = eventOf(m); if (e && (!best || e.at >= best.at)) best = e }
+  return best
+}
+
+// Подія мала б бути на сторінці каналу (є старіші за неї пости), але її там немає: пост видалили.
+// 5 хв запасу — бот пише із запізненням.
+function absent(e, msgs) {
+  if (!msgs.length) return false
+  const oldest = Math.min(...msgs.map(m => m.time.getTime()))
+  return e.at.getTime() > oldest + 5 * 60000 &&
+    !msgs.some(m => { const x = eventOf(m); return x && x.on === e.on && x.at.getTime() === e.at.getTime() })
+}
+
+const evKey = (ch, e) => `${ch}|${e.on ? 1 : 0}|${e.at.getTime()}`
+
+/**
+ * Остання подія «є/немає світла». Знаємо її зі сторінки, історії та минулого знімка, але правда — те, що зараз є в каналі:
+ *  • подія мала б бути на сторінці, а її немає понад 10 хв — забуваємо її (t.me/s інколи віддає стару сторінку);
+ *  • подія старша за сторінку — один раз гортаємо назад (older) і звіряємо. older = null у віджеті: там мало часу.
+ * st: { events, lastEvt, evOk, evMiss, evScan, rebuild } — змінюється на місці.
+ */
+async function lastEvent(ch, msgs, prev, st, now, older) {
+  let shown = prev.powerOn != null && prev.since ? { on: prev.powerOn, at: new Date(prev.since), next: prev.tgNext || null } : null
+  const known = () => {
+    const h = st.events.length ? st.events.reduce((a, b) => (b[0] > a[0] ? b : a)) : null
+    const list = [shown, h && { on: !!h[1], at: new Date(h[0]), next: null },
+      st.lastEvt && st.lastEvt.ch === ch ? { on: st.lastEvt.on, at: new Date(st.lastEvt.at), next: null } : null].filter(Boolean)
+    return list.length ? list.reduce((a, b) => (b.at > a.at ? b : a)) : null
+  }
+  if (!msgs.length) return known()
+  const page = lastPowerEvent(msgs)
+  let k = known(), sure = false
+  while (k && (!page || k.at > page.at) && absent(k, msgs)) {
+    const key = evKey(ch, k)
+    if (!sure) {
+      if (!st.evMiss || st.evMiss.key !== key) { st.evMiss = { key, at: now.getTime() }; return k }
+      if (now - st.evMiss.at < 10 * 60000) return k
+      sure = true // новішої події точно немає — старіші з тих, що зникли, вже не чекаємо
+    }
+    const t = k.at.getTime()
+    if (shown && shown.at.getTime() === t) shown = null
+    if (st.lastEvt && new Date(st.lastEvt.at).getTime() === t) st.lastEvt = null
+    st.events = st.events.filter(e => Math.floor(e[0] / 60000) !== Math.floor(t / 60000))
+    st.evScan = null // те, що знали, виявилось хибним — канал треба перечитати
+    k = known()
+  }
+  if (page && (!k || k.at <= page.at)) { st.evMiss = null; return page } // подія в каналі є — чекати більше нічого
+  if (k && st.evOk === evKey(ch, k)) return k
+  if ((!k && st.evScan === ch) || !older) return k
+  // у каналах-групах багато інших постів: гортаємо назад до 20 сторінок / 30 днів
+  const limit = addDays(now, -30)
+  let oldest = msgs, found = null
+  for (let i = 0; i < 20 && !found; i++) {
+    const ids = oldest.map(m => m.id).filter(x => x > 0)
+    if (!ids.length) break
+    let pg
+    try { pg = await older(Math.min(...ids)) } catch (e) { return k } // мережа підвела — звіримо наступного разу
+    if (!pg.length) break
+    found = lastPowerEvent(pg)
+    if (pg[0].time < limit) break
+    oldest = pg
+  }
+  st.evScan = ch
+  const real = [page, found].filter(Boolean).reduce((a, b) => (!a || b.at > a.at ? b : a), null) || k
+  if (!real) return null
+  if (k && k.at > real.at) { st.events = []; st.rebuild = true } // в історії чуже — зібрати її з каналу заново
+  st.events = mergeEvents(st.events, [[real.at.getTime(), real.on ? 1 : 0]], now.getTime())
+  st.evOk = evKey(ch, real)
+  return k && evKey(ch, k) === st.evOk ? k : real
 }
 
 const powerEvents = msgs => msgs.map(eventOf).filter(Boolean).map(e => [e.at.getTime(), e.on ? 1 : 0])
 
 const MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"]
 const SCHED_HEAD = /Графік відключень|Змінився графік|Коригування змін графіка|🔖\s*на (сьогодні|завтра)/g
+// «✅ Відключень не прогнозується», «🔌Відключення світла не заплановано» — графік є, і він порожній
+const NO_OUTAGES = /відключ\S*\s+(?:світла\s+)?(?:не\s+(?:запланован|прогноз|передбач|очіку|планує|буде)|немає)|без\s+відключень/i
+// «група 5.1», «черги 1.1, 1.2», «1.1 група»; (?!\d) — щоб дату 27.12 не прийняти за групу 27.1
+const GROUP_IN = /(?:груп\S*|черг\S*)\s*:?\s*\d{1,2}\.\d(?!\d)(?:\s*(?:,|\/|та|і|й)\s*\d{1,2}\.\d(?!\d))*|\d{1,2}\.\d\s+(?:група|черга)/gi
+// У графіку названо лише чужі черги. «5» підходить до «5.1»: підчергу могли не вказати
+function foreignGroup(sec, group) {
+  if (!group) return false
+  const named = (sec.match(GROUP_IN) || []).flatMap(x => x.match(/\d{1,2}\.\d(?!\d)/g) || [])
+  return named.length > 0 && !named.some(n => n === group || n.startsWith(group + "."))
+}
 const rangesIn = t => [...t.matchAll(/(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})/g)]
   .map(x => ({ s: +x[1] * 60 + +x[2], e: +x[3] * 60 + +x[4], p: false }))
   .filter(r => r.e > r.s && r.e <= 1440)
@@ -192,12 +276,14 @@ function dateIn(text, base) {
 
 // Графіки з постів каналу по днях (новіший пост перемагає): «Графік відключень, 1.1 група»,
 // «Графік відключень на середу, 2 грудня» (кілька днів в одному пості), «Змінився графік … Стало: …», «🔖 на сьогодні: 🪫/🔋».
-function tgSchedules(msgs) {
+// group — черга адреси: у деяких каналах є графіки кількох черг, чужі пропускаємо.
+function tgSchedules(msgs, group) {
   const out = {}
   for (const m of msgs) {
     const heads = [...m.text.matchAll(SCHED_HEAD)]
     heads.forEach((h, i) => {
       const sec = m.text.slice(h.index, i + 1 < heads.length ? heads[i + 1].index : m.text.length)
+      if (foreignGroup(sec, group)) return
       const head = sec.split("\n")[0]
       const date = head.includes("на завтра") ? addDays(m.time, 1) : (dateIn(head, m.time) || m.time)
       let rs
@@ -206,7 +292,7 @@ function tgSchedules(msgs) {
         if (!st) return
         rs = rangesIn(st)
       } else rs = rangesIn(sec.split("\n").filter(l => !/🔋|Додали|Скасували|Далі/.test(l)).join("\n"))
-      out[ymd(date)] = { date: ymd(date), ranges: mergeRanges(rs), status: null, source: "tg" }
+      out[ymd(date)] = { date: ymd(date), ranges: mergeRanges(rs), status: !rs.length && NO_OUTAGES.test(sec.slice(h[0].length)) ? "ScheduleApplies" : null, source: "tg" }
     })
   }
   return out
@@ -547,9 +633,10 @@ async function refresh() {
       const t = channelTitle(html)
       if (t) cfg.channelTitle = t
       if (!cfg.group) { const g = tgGroup(msgs); if (g) cfg.group = g }
-      if (!cfg.regionKey) {
+      if (!cfg.regionKey || cfg.regionKey === "other") {
         const r = regionByKey(guessRegion(msgs.map(m => m.text).join("\n")))
-        if (r) { cfg.regionKey = r.key; if (r.yasno) { cfg.region = r.yasno; cfg.dso = r.dso } }
+        // «Інша область» вибрана самим користувачем — міняємо лише на точну назву обленерго
+        if (r && (!cfg.regionKey || r.key === "chernihiv")) { cfg.regionKey = r.key; if (r.yasno) { cfg.region = r.yasno; cfg.dso = r.dso } }
       }
       saveCfg()
       events = mergeEvents(events, powerEvents(msgs), now.getTime())
@@ -585,7 +672,7 @@ async function refresh() {
       const d = parseDtek(await get(`https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/${reg.dtek}.json`, true), cfg.group, hints)
       dtek = d
       cands.push(...d.days); attention = d.attention; dtekEmergency = d.emergency; anySource = true
-    } catch (e) { errors.push("ДТЕК: " + e) }
+    } catch (e) { errors.push(dtekLabel(reg) + ": " + e) }
     if (reg.loe) try {
       const t = parseLoe(await get("https://api.loe.lviv.ua/api/menu_items/238", true), cfg.group)
       if (t) cands.push(t)
@@ -594,36 +681,15 @@ async function refresh() {
     } catch (e) { errors.push("ЛОЕ: " + e) }
   }
 
-  // остання подія: з першої сторінки, а якщо там самі новини — зі збереженої історії
-  let ev = msgs ? lastPowerEvent(msgs) : null
-  if (msgs && !ev && events.length) {
-    const e = events.reduce((a, b) => (b[0] > a[0] ? b : a))
-    ev = { on: !!e[1], at: new Date(e[0]), next: null }
-  }
-  // історія тримає 15 днів — остання подія каналу зберігається ще й окремо
-  const le = prev.lastEvt && prev.lastEvt.ch === cfg.channel ? { on: prev.lastEvt.on, at: new Date(prev.lastEvt.at), next: null } : null
-  if (msgs && le && (!ev || (!lastPowerEvent(msgs) && le.at > ev.at))) ev = le
-  // у каналах-групах багато інших постів: один раз гортаємо назад до 20 сторінок / 30 днів (лише із застосунку — віджету мало часу)
-  if (msgs && !ev && msgs.length && prev.evScan !== cfg.channel && !config.runsInWidget) {
-    prev.evScan = cfg.channel
-    const limit = addDays(now, -30)
-    let oldest = msgs
-    for (let i = 0; i < 20 && !ev; i++) {
-      const ids = oldest.map(m => m.id).filter(x => x > 0)
-      if (!ids.length) break
-      try {
-        const page = parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${Math.min(...ids)}`))
-        if (!page.length) break
-        ev = lastPowerEvent(page)
-        if (!ev && page[0].time < limit) break
-        oldest = page
-      } catch (e) { break }
-    }
-    if (ev) events = mergeEvents(events, [[ev.at.getTime(), ev.on ? 1 : 0]], now.getTime())
-  }
-  const lastEvt = ev ? { ch: cfg.channel, on: ev.on, at: ev.at.toISOString() } : prev.lastEvt || null
+  // остання подія, звірена з тим, що справді є в каналі
+  const st = { events, lastEvt: prev.lastEvt || null, evOk: prev.evOk || null, evMiss: prev.evMiss || null, evScan: prev.evScan || null, rebuild: false }
+  const older = config.runsInWidget ? null : async id => parseTelegram(await get(`https://t.me/s/${cfg.channel}?before=${id}`))
+  const ev = msgs ? await lastEvent(cfg.channel, msgs, prev, st, now, older) : null
+  events = st.events
+  if (st.rebuild) prev.backfilled = false
+  const lastEvt = ev ? { ch: cfg.channel, on: ev.on, at: ev.at.toISOString() } : st.lastEvt
   // графік з каналу — лише запасний, коли Yasno/ДТЕК нічого не дали на цей день
-  const tgS = msgs ? tgSchedules(msgs) : {}
+  const tgS = msgs ? tgSchedules(msgs, cfg.group) : {}
   const today = ymd(now)
 
   function pick(date, old) {
@@ -635,6 +701,7 @@ async function refresh() {
     else status = withR ? withR.status : (c[0] ? c[0].status : null)
     const base = withR || c[0]
     if (base) return Object.assign({}, base, { status })
+    if (tgS[date] && tgS[date].status === "ScheduleApplies") return tgS[date] // канал прямо пише «відключень не заплановано»
     return old && old.date === date ? old : null
   }
 
@@ -645,7 +712,7 @@ async function refresh() {
   // для перевірки: хто саме сказав «екстрені» і які джерела опитано
   const why = []
   if (cands.some(x => x.date === today && x.status === "EmergencyShutdowns" && x.source === "yasno")) why.push(`Yasno: для черги ${cfg.group} сьогодні статус «екстрені відключення»`)
-  if (dtekEmergency) why.push(`ДТЕК${dtek && dtek.updated ? ` (оновлено ${dtek.updated.split(" ").pop()})` : ""}: ` + ((dtek && dtek.check.sentence) || (attention || "").slice(0, 160)))
+  if (dtekEmergency) why.push(`${dtekLabel(reg)}${dtek && dtek.updated ? ` (оновлено ${dtek.updated.split(" ").pop()})` : ""}: ` + ((dtek && dtek.check.sentence) || (attention || "").slice(0, 160)))
   if (attention && dtek && dtek.check.districts.length && !dtekEmergency) {
     const ds = dtek.check.districts.map(d => d + "ому").join(", ")
     attention = (dtek.check.state === "partial"
@@ -655,11 +722,12 @@ async function refresh() {
   const checked = []
   if (msgs) checked.push("канал")
   if (cands.some(x => x.source === "yasno")) checked.push("Yasno")
-  if (cands.some(x => x.source === "dtek") || attention) checked.push("ДТЕК")
+  if (cands.some(x => x.source === "dtek") || attention) checked.push(dtekLabel(reg))
   if (cands.some(x => x.source === "loe")) checked.push("ЛОЕ")
-  let powerOn = ev ? ev.on : (cfg.channel ? prev.powerOn : null)
-  let since = ev ? ev.at.toISOString() : (cfg.channel ? prev.since : null)
-  let tgNext = ev ? ev.next : (cfg.channel ? prev.tgNext : null)
+  const keep = cfg.channel && !msgs // канал не завантажився — лишаємо те, що знали
+  let powerOn = ev ? ev.on : (keep ? prev.powerOn : null)
+  let since = ev ? ev.at.toISOString() : (keep ? prev.since : null)
+  let tgNext = ev ? ev.next : (keep ? prev.tgNext : null)
   // закріплений «Стан мережі»: пост старий і з часом зникає з першої сторінки — тоді беремо його за номером
   let live = msgs ? liveStatus(msgs, now) : null
   let liveMsg = prev.liveMsg && prev.liveMsg.ch === cfg.channel ? prev.liveMsg : null
@@ -721,7 +789,9 @@ async function refresh() {
     volt,
     voltDay,
     voltScan2: prev.voltScan2 || null,
-    evScan: prev.evScan || null,
+    evScan: st.evScan,
+    evOk: st.evOk,
+    evMiss: st.evMiss,
     lastEvt,
     liveMsg,
     paused,
@@ -768,7 +838,7 @@ function absRanges(snap, now) {
 // Помилка оновлення людською мовою — для «Що не так»
 function explainError(e) {
   const i = e.indexOf(":"), src = i > 0 ? e.slice(0, i).trim() : ""
-  const name = src === "TG" ? "Канал Telegram" : ["Yasno", "ДТЕК", "ЛОЕ"].includes(src) ? "Графік " + src : null
+  const name = src === "TG" ? "Канал Telegram" : ["Yasno", "ДТЕК", "ЛОЕ", "обленерго"].includes(src) ? "Графік " + src : null
   if (!name) return e
   const d = e.slice(i + 1).toLowerCase()
   const has = (...w) => w.some(x => d.includes(x))
@@ -1300,7 +1370,9 @@ async function notifications(snap, prev) {
     if (m.power !== key) {
       const old = m.power
       m.power = key
-      if (!first && old && N.power && now - new Date(snap.since) < 3 * 3600000) {
+      // повернулися до старішої події — це виправлення (пост видалили), а не новина
+      const fixed = old && new Date(old.split("|")[1]) > new Date(snap.since)
+      if (!first && old && !fixed && N.power && now - new Date(snap.since) < 3 * 3600000) {
         const oldAt = new Date(old.split("|")[1])
         const was = oldAt < new Date(snap.since) ? dur((new Date(snap.since) - oldAt) / 60000) : null
         notify(
@@ -1810,7 +1882,7 @@ const IOS_FAQ = [
   "«Адреси» → «Додати адресу». Потім довге натискання на віджет → «Редагувати віджет» → Parameter: назва адреси (напр. «Батьки»).",
   "",
   "📶 Звідки дані",
-  "Telegram-канал СвітлоБота (t.me), Yasno, ДТЕК (відкритий архів outage-data-ua на GitHub), Львівобленерго. Жодних акаунтів і збору даних: усе зберігається в Scriptable на телефоні.",
+  "Telegram-канал СвітлоБота (t.me), Yasno, ДТЕК і Чернігівобленерго (відкритий архів outage-data-ua на GitHub), Львівобленерго. Жодних акаунтів і збору даних: усе зберігається в Scriptable на телефоні.",
   "",
   "❔ «Невідомо» або «Можливі відключення»",
   "Немає каналу СвітлоБота, а графік зараз не діє. Додай канал свого будинку з карти svitlobot.in.ua/map.",
@@ -1885,7 +1957,7 @@ async function menu() {
         const { snap, prev } = await refresh()
         await notifications(snap, prev)
         writeJson(cachePath(cfg.id), snap)
-        await info(emergencyCheck(snap, new Date(), reg && reg.dtek ? "ДТЕК" : null))
+        await info(emergencyCheck(snap, new Date(), reg && reg.dtek ? dtekLabel(reg) : null))
       }
     } catch (e) {
       await info("Помилка: " + e)

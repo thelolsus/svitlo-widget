@@ -56,8 +56,10 @@ object Notifier {
             val old = cfg.mark("power")
             if (old != key) {
                 cfg.setMark("power", key)
-                if (!first && old != null && s.notifyPower && Duration.between(snap.since, now).toMinutes() < 180) {
-                    val oldAt = old.substringAfter('|').toLongOrNull()?.let { Instant.ofEpochSecond(it).atZone(KYIV) }
+                val oldAt = old?.substringAfter('|')?.toLongOrNull()?.let { Instant.ofEpochSecond(it).atZone(KYIV) }
+                // повернулися до старішої події — це виправлення (пост видалили), а не новина
+                val fixed = oldAt != null && oldAt.isAfter(snap.since)
+                if (!first && old != null && !fixed && s.notifyPower && Duration.between(snap.since, now).toMinutes() < 180) {
                     val was = oldAt?.takeIf { it.isBefore(snap.since) }?.let { Texts.duration(Duration.between(it, snap.since)) }
                     val title = if (snap.powerOn) "🟢 Світло з'явилося о ${Texts.time(snap.since, now)}"
                     else "🔴 Світло зникло о ${Texts.time(snap.since, now)}"

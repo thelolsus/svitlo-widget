@@ -18,16 +18,20 @@ enum class RegionDef(
     KYIV_REGION("kyiv-region", "Київська область", null, "kyiv-region", false, "https://www.dtek-krem.com.ua/ua/shutdowns", "ДТЕК Київські регіональні електромережі"),
     ODESA("odesa", "Одеса та область", null, "odesa", false, "https://www.dtek-oem.com.ua/ua/shutdowns", "ДТЕК Одеські електромережі"),
     LVIV("lviv", "Львівська область", null, null, true, "https://poweron.loe.lviv.ua/", "Львівобленерго"),
+    CHERNIHIV("chernihiv", "Чернігівська область", null, "chernihiv", false, "https://chernihivoblenergo.com.ua/blackouts", "Чернігівобленерго"),
     OTHER("other", "Інша область", null, null, false, null, null);
 
     val hasSchedule get() = yasnoRegion != null || dtek != null || loe
     val addressSearch get() = yasnoRegion != null
+    /** Чий графік у файлі outage-data-ua: там є не лише ДТЕК. */
+    val dtekLabel get() = if (this == CHERNIHIV) "обленерго" else "ДТЕК"
 
     companion object {
         fun byKey(k: String?): RegionDef? = entries.firstOrNull { it.key == k }
 
         /** Здогадка за текстом постів СвітлоБота («м. Київ, …»). */
         fun guess(text: String): RegionDef? = when {
+            text.contains("Чернігівобленерго") -> CHERNIHIV // «Графік відключень світла від Чернігівобленерго на сьогодні»
             Regex("""Київська\s+обл""").containsMatchIn(text) -> KYIV_REGION
             text.contains("м. Київ") -> KYIV
             // канали-групи без адреси в постах: «…у Бучанському районі», «ДТЕК скасував їх на Київщині»

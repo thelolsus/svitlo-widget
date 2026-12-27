@@ -239,7 +239,7 @@ open class MainActivity : Activity() {
         val r = c.regionDef
         return listOfNotNull(
             "Yasno".takeIf { r?.yasnoRegion != null },
-            "ДТЕК".takeIf { r?.dtek != null },
+            r?.dtekLabel?.takeIf { r.dtek != null },
             "ЛОЕ".takeIf { r?.loe == true },
             "СвітлоБот".takeIf { c.channel.isNotBlank() },
         ).joinToString(" + ")

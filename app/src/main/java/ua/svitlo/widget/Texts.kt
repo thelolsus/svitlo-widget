@@ -221,7 +221,7 @@ object Texts {
         val src = e.substringBefore(':', "").trim()
         val name = when (src) {
             "TG" -> "Канал Telegram"
-            "Yasno", "ДТЕК", "ЛОЕ" -> "Графік $src"
+            "Yasno", "ДТЕК", "ЛОЕ", "обленерго" -> "Графік $src"
             "Канал" -> return e
             else -> return e
         }
@@ -252,7 +252,7 @@ object Texts {
      */
     fun sourcesText(snap: Snapshot?, now: ZonedDateTime): String? {
         if (snap == null || (snap.fetchedAt == null && snap.errors.isEmpty())) return null
-        val names = mapOf("канал" to "Канал Telegram", "Yasno" to "Графік Yasno", "ДТЕК" to "Графік ДТЕК", "ЛОЕ" to "Графік ЛОЕ")
+        val names = mapOf("канал" to "Канал Telegram", "Yasno" to "Графік Yasno", "ДТЕК" to "Графік ДТЕК", "ЛОЕ" to "Графік ЛОЕ", "обленерго" to "Графік обленерго")
         val failed = snap.errors.map { it.substringBefore(':') }.toSet()
         val lines = mutableListOf<String>()
         for (c in snap.checked) {

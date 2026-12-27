@@ -66,10 +66,21 @@ object Parser {
         return PowerEvent(on, at, next)
     }
 
-    /** Останній пост СвітлоБота «🟢 Світло з'явилося» / «🔴 Світло зникло». */
-    fun lastPowerEvent(msgs: List<TgMsg>): PowerEvent? {
-        for (m in msgs.asReversed()) eventOf(m)?.let { return it }
-        return null
+    /**
+     * Остання подія СвітлоБота «🟢 Світло з'явилося» / «🔴 Світло зникло» — за часом самої події, а не поста:
+     * адмін може ще раз переслати старий пост. «Зникло» і «з'явилося» в одну хвилину — вірний пізніший пост.
+     */
+    fun lastPowerEvent(msgs: List<TgMsg>): PowerEvent? =
+        msgs.mapNotNull { eventOf(it) }.asReversed().maxByOrNull { it.at }
+
+    /**
+     * Подія мала б бути видна на сторінці каналу (є старіші за неї пости), але її там немає:
+     * пост видалили або подія взялася не з цього каналу. 5 хв запасу — бот пише із запізненням.
+     */
+    fun absent(e: PowerEvent, msgs: List<TgMsg>): Boolean {
+        val oldest = msgs.minOfOrNull { it.time } ?: return false
+        return e.at.isAfter(oldest.plusMinutes(5)) &&
+            msgs.none { m -> eventOf(m)?.let { it.on == e.on && it.at.isEqual(e.at) } == true }
     }
 
     /** Усі події «є/немає світла» зі сторінки — для статистики. */
@@ -81,6 +92,25 @@ object Parser {
 
     private val months = listOf("січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня")
     private val dayMonthRe = Regex("""\b(\d{1,2})\s+(${months.joinToString("|")})""", RegexOption.IGNORE_CASE)
+    /** «✅ Відключень не прогнозується», «🔌Відключення світла не заплановано» — графік є, і він порожній. */
+    private val noOutagesRe = Regex(
+        """відключ\S*\s+(?:світла\s+)?(?:не\s+(?:запланован|прогноз|передбач|очіку|планує|буде)|немає)|без\s+відключень""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** «група 5.1», «черги 1.1, 1.2», «1.1 група»; (?!\d) — щоб дату 27.12 не прийняти за групу 27.1. */
+    private val groupInRe = Regex(
+        """(?:груп\S*|черг\S*)\s*:?\s*\d{1,2}\.\d(?!\d)(?:\s*(?:,|/|та|і|й)\s*\d{1,2}\.\d(?!\d))*|\d{1,2}\.\d\s+(?:група|черга)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val groupNumRe = Regex("""\d{1,2}\.\d(?!\d)""")
+
+    /** У графіку названо лише чужі черги. «5» підходить до «5.1»: підчергу могли не вказати. */
+    private fun foreignGroup(sec: String, group: String): Boolean {
+        if (group.isBlank()) return false
+        val named = groupInRe.findAll(sec).flatMap { groupNumRe.findAll(it.value) }.map { it.value }.toList()
+        return named.isNotEmpty() && named.none { it == group || it.startsWith("$group.") }
+    }
+
     /** Початок розділу з графіком на одну добу. */
     private val schedHeadRe = Regex("""Графік відключень|Змінився графік|Коригування змін графіка|🔖\s*на (сьогодні|завтра)""")
 
@@ -108,13 +138,15 @@ object Parser {
      *  «Графік відключень на середу, 2 грудня / 💡Група 4.1 / 00:00 - 03:00 (3 год.)» — кілька днів в одному пості;
      *  «Змінився графік на середу, 2 грудня … Стало: 00:00 - 03:00, 06:00 - 10:00»;
      *  «Розклад: 🔖 на сьогодні, 02.12.2026: 🪫 00:00 - 03:00 / 🔋 03:00 - 06:30» (🔋 — світло є).
+     * group — черга адреси: у деяких каналах є графіки кількох черг, чужі пропускаємо.
      */
-    fun tgSchedules(msgs: List<TgMsg>): Map<LocalDate, DaySchedule> {
+    fun tgSchedules(msgs: List<TgMsg>, group: String = ""): Map<LocalDate, DaySchedule> {
         val out = LinkedHashMap<LocalDate, DaySchedule>()
         for (m in msgs) {
             val heads = schedHeadRe.findAll(m.text).toList()
             heads.forEachIndexed { i, h ->
                 val sec = m.text.substring(h.range.first, if (i + 1 < heads.size) heads[i + 1].range.first else m.text.length)
+                if (foreignGroup(sec, group)) return@forEachIndexed
                 val head = sec.lines().first()
                 val base = m.time.toLocalDate()
                 val date = when {
@@ -130,7 +162,9 @@ object Parser {
                         }.joinToString("\n"),
                     )
                 }
-                out[date] = DaySchedule(date, mergeRanges(rs), null, "tg")
+                // без самого заголовка: «Графік відключень немає» — це не «відключень немає»
+                val none = rs.isEmpty() && noOutagesRe.containsMatchIn(sec.substring(h.value.length))
+                out[date] = DaySchedule(date, mergeRanges(rs), if (none) "ScheduleApplies" else null, "tg")
             }
         }
         return out
@@ -550,7 +584,8 @@ object Parser {
 
     // ---------- сповіщення Telegram ----------
 
-    data class TgNotif(val title: String?, val texts: List<String>)
+    /** times — коли надіслано кожне повідомлення: у сповіщенні разом із новим лежать і давні непрочитані. */
+    data class TgNotif(val title: String?, val texts: List<String>, val times: Map<String, Long> = emptyMap())
 
     private fun norm(s: String?) = (s ?: "").lowercase().filter { it.isLetterOrDigit() }
 
@@ -568,6 +603,23 @@ object Parser {
             return lines.ifEmpty { null }
         }
         return n.texts.takeIf { t -> t.any { eventRe.containsMatchIn(it) } }
+    }
+
+    /** Рядку без власного часу віримо, лише якщо подія сталася щойно. */
+    private const val FRESH_MIN = 15L
+
+    /**
+     * Остання подія зі сповіщення Telegram. Поруч із новим постом у ньому лежать і давні непрочитані; якщо датувати їх
+     * часом сповіщення, старе «00:00 Світло зникло» стає сьогоднішнім з кожним новим постом каналу. Тому:
+     *  • повідомлення, що мають власний час, датуємо за ним;
+     *  • рядки зведеного сповіщення часу не мають — беремо лише щойно написане, решту дасть сама сторінка каналу.
+     */
+    fun notifEvent(n: TgNotif, texts: List<String>, posted: ZonedDateTime): PowerEvent? {
+        val (own, lines) = texts.partition { it in n.times }
+        // у зведеному новіші рядки вгорі — перевертаємо, щоб за однакового часу перемагав новіший
+        val fresh = lines.asReversed().map { TgMsg(posted, it) }
+            .filter { m -> eventOf(m)?.let { Duration.between(it.at, posted).toMinutes() <= FRESH_MIN } == true }
+        return lastPowerEvent(fresh + own.map { TgMsg(java.time.Instant.ofEpochMilli(n.times.getValue(it)).atZone(KYIV), it) }.sortedBy { it.time })
     }
 
     fun normalizeGroup(g: String) = g.trim().replace(',', '.')

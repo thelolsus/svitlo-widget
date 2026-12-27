@@ -129,7 +129,12 @@ class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
     /** Порожньо = немає каналу, світло показується за графіком. */
     var channel: String
         get() = sp.getString("channel", "")!!
-        set(v) = sp.edit().putString("channel", Parser.normalizeChannel(v)).putBoolean("backfilledM", false).apply()
+        set(v) {
+            val n = Parser.normalizeChannel(v)
+            val e = sp.edit().putString("channel", n).putBoolean("backfilledM", false)
+            if (n != channel) e.remove("events") // історія старого каналу — про інший будинок
+            e.apply()
+        }
     var group: String
         get() = sp.getString("group", "")!!
         set(v) = sp.edit().putString("group", Parser.normalizeGroup(v)).apply()
@@ -193,6 +198,14 @@ class Prefs(private val ctx: Context, val pid: Int = Settings(ctx).current) {
     fun addEvents(list: List<PowerEvt>, nowMs: Long = System.currentTimeMillis()) {
         if (list.isEmpty()) return
         events = Stats.mergeEvents(events, list, nowMs)
+    }
+
+    fun removeEvent(at: Long) { events = events.filterNot { it.at / 60_000 == at / 60_000 } }
+
+    /** Історія містить чуже — зібрати її з каналу заново. */
+    fun rebuildEvents() {
+        events = emptyList()
+        backfilled = false
     }
 
     // --- графіки по днях (для статистики без каналу)
@@ -358,8 +371,11 @@ object Repo {
         // Канал є, а група/регіон не задані — беремо з постів СвітлоБота
         if (msgs != null) {
             if (group.isBlank()) Parser.tgGroup(msgs)?.let { cfg.group = it; group = it }
-            if (cfg.regionKey.isBlank()) {
-                RegionDef.guess(msgs.joinToString("\n") { it.text })?.let { cfg.setRegion(it) }
+            val was = cfg.regionDef
+            if (was == null || was == RegionDef.OTHER) {
+                val g = RegionDef.guess(msgs.joinToString("\n") { it.text })
+                // «Інша область» вибрана самим користувачем — міняємо лише на точну назву обленерго
+                if (g != null && (was == null || g == RegionDef.CHERNIHIV)) cfg.setRegion(g)
             }
         }
 
@@ -388,7 +404,7 @@ object Repo {
                 dtekEmergency = d.emergency
                 anySource = true
             } catch (e: Exception) {
-                errors += "ДТЕК: ${e.message ?: e.javaClass.simpleName}"
+                errors += "${reg.dtekLabel}: ${e.message ?: e.javaClass.simpleName}"
             }
             if (reg.loe) try {
                 Parser.parseLoe(Net.get(Parser.LOE_TODAY), group)?.let { cands += it }
@@ -399,25 +415,10 @@ object Repo {
             }
         }
 
-        // Остання подія «Світло зникло/з'явилося»: з першої сторінки каналу, а якщо там самі новини —
-        // з уже збереженої історії (бот міг писати кілька днів тому)
-        // Остання подія «є/немає світла»: зі сторінки → з історії (15 днів) → збережена окремо →
-        // один раз на канал гортаємо назад до 20 сторінок / 30 днів (у каналах-групах багато інших постів)
-        val ev = msgs?.let { m ->
-            val fromPage = Parser.lastPowerEvent(m)
-            val fromHistory = cfg.events.maxByOrNull { it.at }?.let { e ->
-                Parser.PowerEvent(e.on, java.time.Instant.ofEpochMilli(e.at).atZone(KYIV), null)
-            }
-            var e = fromPage ?: listOfNotNull(fromHistory, storedEvent(cfg, channel)).maxByOrNull { it.at }
-            if (e == null && m.isNotEmpty() && cfg.mark("evScan") != channel) {
-                cfg.setMark("evScan", channel)
-                e = scanBack(cfg, m) { page -> Parser.lastPowerEvent(page) }
-                e?.let { cfg.addEvents(listOf(evtNow(it.on, it.at))) }
-            }
-            e?.also { storeEvent(cfg, channel, it) }
-        }
+        // Остання подія «Світло зникло/з'явилося», звірена з тим, що справді є в каналі
+        val ev = msgs?.let { lastEvent(cfg, channel, it, prev, now) }?.also { storeEvent(cfg, channel, it) }
         // Графік з каналу — лише запасний, коли Yasno/ДТЕК нічого не дали на цей день
-        val tgScheds = msgs?.let { Parser.tgSchedules(it) }.orEmpty()
+        val tgScheds = msgs?.let { Parser.tgSchedules(it, group) }.orEmpty()
         val today = now.toLocalDate()
 
         fun pick(date: LocalDate, old: DaySchedule?): DaySchedule? {
@@ -430,7 +431,9 @@ object Repo {
                 withRanges == null && c.any { it.status == "WaitingForSchedule" } -> "WaitingForSchedule"
                 else -> withRanges?.status ?: c.firstOrNull()?.status
             }
-            return (withRanges ?: c.firstOrNull())?.copy(status = status) ?: old?.takeIf { it.date == date }
+            return (withRanges ?: c.firstOrNull())?.copy(status = status)
+                ?: tgScheds[date]?.takeIf { it.status == "ScheduleApplies" } // канал прямо пише «відключень не заплановано»
+                ?: old?.takeIf { it.date == date }
         }
 
         val okAny = msgs != null || anySource
@@ -444,17 +447,16 @@ object Repo {
                 add("Yasno: для черги $group сьогодні статус «екстрені відключення»")
             }
             val upd = dtek?.updated?.let { " (оновлено ${it.substringAfter(' ')})" } ?: ""
-            if (dtekEmergency) add("ДТЕК$upd: ${dtek?.check?.sentence ?: attention?.take(160)}")
+            if (dtekEmergency) add("${reg?.dtekLabel ?: "ДТЕК"}$upd: ${dtek?.check?.sentence ?: attention?.take(160)}")
         }
         val checked = buildList {
             if (msgs != null) add("канал")
             if (reg?.yasnoRegion != null && cands.any { it.source == "yasno" }) add("Yasno")
-            if (reg?.dtek != null && (cands.any { it.source == "dtek" } || attention != null)) add("ДТЕК")
+            if (reg?.dtek != null && (cands.any { it.source == "dtek" } || attention != null)) add(reg.dtekLabel)
             if (reg?.loe == true && cands.any { it.source == "loe" }) add("ЛОЕ")
         }
-        // Сповіщення Telegram могло принести подію раніше, ніж її видно на t.me/s — новіша перемагає
-        val usePrev = keepPrev && prev?.since != null && prev.powerOn != null &&
-            (ev == null || prev.since.isAfter(ev.at))
+        // Канал не завантажився — лишаємо те, що знали
+        val usePrev = keepPrev && msgs == null && prev?.since != null && prev.powerOn != null
         val todayS = pick(today, listOfNotNull(prev?.today, prev?.tomorrow).firstOrNull { it.date == today })
         val tomorrowS = pick(today.plusDays(1), prev?.tomorrow)
         var liveOn = if (usePrev) prev!!.powerOn else ev?.on
@@ -597,19 +599,90 @@ object Repo {
     private fun findOlderVolt(cfg: Prefs, first: List<Parser.TgMsg>): Parser.Volt? =
         scanBack(cfg, first) { Parser.lastVoltage(it) }
 
+    /** Результат гортання: ok = false — мережа підвела, тож «не знайшли» нічого не означає. */
+    private class Scan<T>(val found: T?, val ok: Boolean)
+
     /** Гортає канал назад сторінками по ~20 постів, поки find не знайде (до 20 сторінок, не глибше 30 днів). */
-    private fun <T> scanBack(cfg: Prefs, first: List<Parser.TgMsg>, find: (List<Parser.TgMsg>) -> T?): T? {
-        val limit = ZonedDateTime.now(KYIV).minusDays(SCAN_DAYS)
+    private fun <T> scan(
+        first: List<Parser.TgMsg>, now: ZonedDateTime, older: (Int) -> List<Parser.TgMsg>?, find: (List<Parser.TgMsg>) -> T?,
+    ): Scan<T> {
+        val limit = now.minusDays(SCAN_DAYS)
         var oldest = first
         repeat(SCAN_PAGES) {
-            val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return null
-            val page = runCatching { Parser.parseTelegram(Net.get("https://t.me/s/${cfg.channel}?before=$minId")) }.getOrNull()
-            if (page.isNullOrEmpty()) return null
-            find(page)?.let { return it }
-            if (page.minOf { it.time }.isBefore(limit)) return null
+            val minId = oldest.filter { it.id > 0 }.minOfOrNull { it.id } ?: return Scan(null, true)
+            val page = older(minId) ?: return Scan(null, false)
+            if (page.isEmpty()) return Scan(null, true)
+            find(page)?.let { return Scan(it, true) }
+            if (page.minOf { it.time }.isBefore(limit)) return Scan(null, true)
             oldest = page
         }
-        return null
+        return Scan(null, true)
+    }
+
+    private fun <T> scanBack(cfg: Prefs, first: List<Parser.TgMsg>, find: (List<Parser.TgMsg>) -> T?): T? =
+        scan(first, ZonedDateTime.now(KYIV), { olderPage(cfg.channel, it) }, find).found
+
+    /** Сторінка каналу перед постом id; null — не завантажилась. */
+    private fun olderPage(channel: String, id: Int): List<Parser.TgMsg>? =
+        runCatching { Parser.parseTelegram(Net.get("https://t.me/s/$channel?before=$id")) }.getOrNull()
+
+    /** Скільки чекаємо, доки пост зі сповіщення з'явиться на t.me/s, перш ніж вважати його видаленим. */
+    private const val MISSING_MIN = 10L
+
+    /**
+     * Остання подія «є/немає світла». Знаємо її зі сторінки, зі сповіщень, історії та минулого знімка, але правда — те,
+     * що зараз є в каналі: пост могли видалити, а стара історія — бути від іншого каналу. Тому:
+     *  • подія мала б бути на сторінці, а її немає довше [MISSING_MIN] хв — забуваємо її;
+     *  • подія старша за сторінку (у каналах-групах багато інших постів) — один раз гортаємо назад і звіряємо.
+     */
+    internal fun lastEvent(
+        cfg: Prefs, channel: String, msgs: List<Parser.TgMsg>, prev: Snapshot?, now: ZonedDateTime,
+        older: (Int) -> List<Parser.TgMsg>? = { olderPage(channel, it) },
+    ): Parser.PowerEvent? {
+        var shown = if (prev?.powerOn != null && prev.since != null) Parser.PowerEvent(prev.powerOn, prev.since, prev.tgNext) else null
+        fun known() = listOfNotNull(
+            shown,
+            cfg.events.maxByOrNull { it.at }?.let { Parser.PowerEvent(it.on, java.time.Instant.ofEpochMilli(it.at).atZone(KYIV), null) },
+            storedEvent(cfg, channel),
+        ).maxByOrNull { it.at }
+        if (msgs.isEmpty()) return known()
+
+        val page = Parser.lastPowerEvent(msgs)
+        var k = known()
+        var sure = false // новішої події точно немає — старіші з тих, що зникли, вже не чекаємо
+        while (k != null && (page == null || k.at.isAfter(page.at)) && Parser.absent(k, msgs)) {
+            if (!sure && !missingLong(cfg, evKey(channel, k), now)) return k
+            sure = true
+            if (shown?.at?.isEqual(k.at) == true) shown = null
+            if (storedEvent(cfg, channel)?.at?.isEqual(k.at) == true) cfg.setMark("lastEvt", null)
+            cfg.removeEvent(k.at.toInstant().toEpochMilli())
+            cfg.setMark("evScan", null) // те, що знали, виявилось хибним — канал треба перечитати
+            k = known()
+        }
+        if (page != null && (k == null || !k.at.isAfter(page.at))) {
+            if (cfg.mark("evMiss") != null) cfg.setMark("evMiss", null) // подія в каналі є — чекати більше нічого
+            return page
+        }
+
+        if (k != null && cfg.mark("evOk") == evKey(channel, k)) return k
+        if (k == null && cfg.mark("evScan") == channel) return null
+        val sc = scan(msgs, now, older) { Parser.lastPowerEvent(it) }
+        if (!sc.ok) return k // звіримо наступного разу
+        cfg.setMark("evScan", channel)
+        val real = listOfNotNull(page, sc.found).maxByOrNull { it.at } ?: k ?: return null
+        if (k != null && k.at.isAfter(real.at)) cfg.rebuildEvents()
+        cfg.addEvents(listOf(evtNow(real.on, real.at)))
+        cfg.setMark("evOk", evKey(channel, real))
+        return if (k != null && k.on == real.on && k.at.isEqual(real.at)) k else real
+    }
+
+    private fun evKey(channel: String, e: Parser.PowerEvent) = "$channel|${if (e.on) 1 else 0}|${e.at.toInstant().toEpochMilli()}"
+
+    private fun missingLong(cfg: Prefs, key: String, now: ZonedDateTime): Boolean {
+        val ms = now.toInstant().toEpochMilli()
+        val since = cfg.mark("evMiss")?.takeIf { it.startsWith("$key|") }?.substringAfterLast('|')?.toLongOrNull()
+        if (since == null) cfg.setMark("evMiss", "$key|$ms")
+        return since != null && ms - since >= MISSING_MIN * 60_000
     }
 
     private const val SCAN_PAGES = 20
@@ -624,7 +697,7 @@ object Repo {
     }
 
     private fun storeEvent(cfg: Prefs, channel: String, e: Parser.PowerEvent) =
-        cfg.setMark("lastEvt", "$channel|${if (e.on) 1 else 0}|${e.at.toInstant().toEpochMilli()}")
+        cfg.setMark("lastEvt", evKey(channel, e))
 
     fun evtNow(on: Boolean, at: ZonedDateTime) = PowerEvt(at.toInstant().toEpochMilli(), on)
 }

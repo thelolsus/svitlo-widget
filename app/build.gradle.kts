@@ -17,8 +17,8 @@ android {
         // 21 = Android 5.0. java.time на 5–7 дає desugaring (див. compileOptions)
         minSdk = 21
         targetSdk = 35
-        versionCode = 27
-        versionName = "9.8"
+        versionCode = 28
+        versionName = "9.9"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("boolean", "PLAY", "false")
     }
