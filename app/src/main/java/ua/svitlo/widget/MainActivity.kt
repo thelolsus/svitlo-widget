@@ -51,6 +51,14 @@ open class MainActivity : Activity() {
     /** Статистика: 7 — тиждень, 30 — місяць. */
     private var statsDays = 7
     private var shownChannelPid = -1
+    private var winter: Winter? = null
+    private var winterAsk: android.app.Dialog? = null
+    /** Цього разу відкривали «Що не так» — про зиму спитаємо іншим разом. */
+    private var problemsSeen = false
+    /** «Увімкнути зиму?» — трохи згодом, щоб спершу було видно сам екран (див. onWindowFocusChanged). */
+    private val askWinter = Runnable {
+        if (!isFinishing && !problemsSeen && Winter.shouldAsk(this, cfg)) winterAsk = Winter.ask(this)
+    }
 
     private lateinit var attention: View
     private lateinit var address: TextView
@@ -59,10 +67,14 @@ open class MainActivity : Activity() {
     private lateinit var info: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Winter.theme(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        winter = Winter.dress(this)
         s = Settings(this)
-        intent?.takeIf { it.hasExtra(EXTRA_PROFILE) }?.let { s.current = it.getIntExtra(EXTRA_PROFILE, 0) }
+        // екран може перестворитися (поворот, зимовий вигляд), а те, з чим його відкрили, виконуємо лише раз
+        val first = savedInstanceState == null
+        if (first) intent?.takeIf { it.hasExtra(EXTRA_PROFILE) }?.let { s.current = it.getIntExtra(EXTRA_PROFILE, 0) }
         attention = findViewById(R.id.attention)
         address = findViewById(R.id.address)
         groupInfo = findViewById(R.id.group_info)
@@ -109,6 +121,7 @@ open class MainActivity : Activity() {
         findViewById<Button>(R.id.find_channel).setOnClickListener { open("https://svitlobot.in.ua/map") }
         val openSettings = View.OnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         if (setupMode) {
+            keepFieldAboveKeyboard()
             Ui.icon(findViewById(R.id.title), R.drawable.ic_home, "Мій будинок", Ui.GREEN, 26)
             findViewById<TextView>(R.id.subtitle).text = "Адреса, група і канал СвітлоБота"
             findViewById<TextView>(R.id.settings_btn).apply { Ui.icon(this, R.drawable.ic_back, ""); contentDescription = "Назад"; setOnClickListener { finish() } }
@@ -136,11 +149,31 @@ open class MainActivity : Activity() {
         findViewById<Button>(R.id.sources_copy).setOnClickListener { copyDiagnostics() }
         findViewById<Button>(R.id.share).setOnClickListener { share() }
         updateUi()
-        if (intent?.getBooleanExtra(EXTRA_PROBLEMS, false) == true) showProblems() else if (cfg.configured) refresh()
+        if (first && intent?.getBooleanExtra(EXTRA_PROBLEMS, false) == true) showProblems() else if (cfg.configured) refresh()
+    }
+
+    /**
+     * Android 15+ не стискає вікно під клавіатуру, а лише додає екрану відступ знизу, і ScrollView його не враховує:
+     * поле каналу лишалося під клавіатурою. Тож коли відступ виріс, самі докручуємо до поля разом із кнопками під ним.
+     */
+    private fun keepFieldAboveKeyboard() {
+        val sv = findViewById<android.widget.ScrollView>(R.id.scroll)
+        var pad = 0
+        sv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val grew = sv.paddingBottom > pad
+            pad = sv.paddingBottom
+            if (grew && channel.hasFocus()) sv.post {
+                val r = android.graphics.Rect(0, 0, channel.width, channel.height)
+                sv.offsetDescendantRectToMyCoords(channel, r)
+                val below = r.bottom + (72 * resources.displayMetrics.density).toInt() - (sv.scrollY + sv.height - sv.paddingBottom)
+                if (below > 0) sv.smoothScrollBy(0, below)
+            }
+        }
     }
 
     /** «Що не так» — з тапу по «!» на віджеті. */
     private fun showProblems() {
+        problemsSeen = true
         val text = Texts.problemsText(cfg.snapshot, ZonedDateTime.now(KYIV))
         if (text == null) {
             toast("Помилок немає — усе оновлюється")
@@ -167,6 +200,7 @@ open class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (Winter.on(this) != (winter != null)) return recreate() // перемкнули в ⚙
         showUpdate()
         showPermWarning()
         updateUi() // адресу могли змінити в «Мій будинок»
@@ -174,9 +208,27 @@ open class MainActivity : Activity() {
         ticker.postDelayed(tick, 30_000)
     }
 
+    /** Фокус у самого екрана — отже, поверх нього немає ні вибору адреси, ні запиту дозволу, ні іншого вікна. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        ticker.removeCallbacks(askWinter)
+        if (hasFocus && !setupMode) ticker.postDelayed(askWinter, 700)
+    }
+
     override fun onPause() {
         super.onPause()
         ticker.removeCallbacks(tick)
+        ticker.removeCallbacks(askWinter)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        problemsSeen = false
+    }
+
+    override fun onDestroy() {
+        winterAsk?.dismiss() // поворот екрана: без відповіді спитаємо ще раз
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -323,16 +375,18 @@ open class MainActivity : Activity() {
 
     /** Картка «Зараз»: те саме, що на віджеті, але просторіше. */
     private fun showNow(c: Prefs) {
+        winter?.light(c)
         if (setupMode || !c.configured) return
         val snap = c.snapshot
         val now = ZonedDateTime.now(KYIV)
         val ui = Texts.state(snap, now, c.channel.isNotBlank())
+        val w = winter != null
         findViewById<View>(R.id.now_card).setBackgroundResource(
             when {
-                ui.emergency -> R.drawable.bg_warn
-                ui.kind == Kind.ON -> R.drawable.bg_on
-                ui.kind == Kind.OFF -> R.drawable.bg_off
-                else -> R.drawable.bg_unknown
+                ui.emergency -> if (w) R.drawable.bg_w_warn else R.drawable.bg_warn
+                ui.kind == Kind.ON -> if (w) R.drawable.bg_w_on else R.drawable.bg_on
+                ui.kind == Kind.OFF -> if (w) R.drawable.bg_w_off else R.drawable.bg_off
+                else -> if (w) R.drawable.bg_w_unknown else R.drawable.bg_unknown
             },
         )
         val acc = when {
@@ -924,7 +978,7 @@ open class MainActivity : Activity() {
         Thread {
             val r = runCatching(work)
             runOnUiThread {
-                if (isFinishing) return@runOnUiThread
+                if (isFinishing || isDestroyed) return@runOnUiThread // екран закрили або повернули, поки вантажилось
                 r.onSuccess(done).onFailure { toast("Помилка мережі: ${it.message}") }
             }
         }.start()

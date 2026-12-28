@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settings_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
@@ -214,6 +215,11 @@
             <TextView
                 style="@style/CardLabel"
                 android:text="ЗАСТОСУНОК" />
+
+            <Switch
+                android:id="@+id/sw_winter"
+                style="@style/Sw"
+                android:text="❄ Зимовий вигляд: сніг і гірлянда" />
 
             <Button
                 android:id="@+id/check_update"

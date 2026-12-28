@@ -7,6 +7,21 @@
     <color name="hint">#5B6878</color>
     <color name="accent">#4ADE80</color>
 
+    <!-- Зимовий вигляд: нічне небо згори донизу -->
+    <color name="winter_top">#15294B</color>
+    <color name="winter_mid">#0E1C34</color>
+    <color name="winter_low">#0A1322</color>
+    <color name="winter_card">#14233C</color>
+
+    <!-- Кольори поверхонь застосунку, різні у звичайній і зимовій темі. У віджетах їх уживати не можна: там теми немає -->
+    <attr name="svCard" format="color" />
+    <attr name="svCardLine" format="color" />
+    <attr name="svBtn" format="color" />
+    <attr name="svSegTrack" format="color" />
+    <attr name="svSegOn" format="color" />
+    <attr name="svField" format="color" />
+    <attr name="svFieldLine" format="color" />
+
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorPrimary">@color/bg</item>
@@ -15,6 +30,32 @@
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:alertDialogTheme">@style/Dialog</item>
+        <item name="svCard">@color/card</item>
+        <item name="svCardLine">#0FFFFFFF</item>
+        <item name="svBtn">#1F2833</item>
+        <item name="svSegTrack">#0E141B</item>
+        <item name="svSegOn">#2A3543</item>
+        <item name="svField">#0B1016</item>
+        <item name="svFieldLine">#2A3441</item>
+    </style>
+
+    <style name="AppTheme.Winter">
+        <item name="android:windowBackground">@color/winter_mid</item>
+        <item name="android:statusBarColor">@color/winter_top</item>
+        <item name="android:navigationBarColor">@color/winter_low</item>
+        <item name="svCard">@color/winter_card</item>
+        <item name="svCardLine">#1F9CC8FF</item>
+        <item name="svBtn">#213556</item>
+        <item name="svSegTrack">#0D1930</item>
+        <item name="svSegOn">#2B4369</item>
+        <item name="svField">#0D1930</item>
+        <item name="svFieldLine">#2B4369</item>
+    </style>
+
+    <!-- Вікно «Увімкнути зиму?»: фон і заокруглення малює сам вміст -->
+    <style name="WinterAsk" parent="@android:style/Theme.Material.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
     </style>
 
     <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">

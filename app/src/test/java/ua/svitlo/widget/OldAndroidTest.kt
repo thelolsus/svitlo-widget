@@ -56,6 +56,26 @@ class OldAndroidTest {
         Sched.scheduleNext(ctx)
     }
 
+    /** Зимовий вигляд і вікно «Увімкнути зиму?» теж мають працювати на старих Android. */
+    @Test
+    fun winterLookOpens() {
+        setup()
+        Winter.today = { java.time.LocalDate.of(2026, 12, 28) }
+        try {
+            Settings(ctx).winterLook = null
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+            c.windowFocusChanged(false).windowFocusChanged(true)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(900, java.util.concurrent.TimeUnit.MILLISECONDS)
+            org.robolectric.shadows.ShadowDialog.getLatestDialog().findViewById<android.view.View>(R.id.winter_yes).performClick()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            assertEquals(2, c.get().findViewById<android.view.ViewGroup>(android.R.id.content).childCount)
+            Robolectric.buildActivity(SettingsActivity::class.java).setup()
+            Robolectric.buildActivity(HomeActivity::class.java).setup()
+        } finally {
+            Winter.today = { java.time.LocalDate.now(KYIV) }
+        }
+    }
+
     @Test
     fun statusNotificationOnlyWhenEnabled() {
         setup()

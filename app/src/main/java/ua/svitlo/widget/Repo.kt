@@ -81,6 +81,11 @@ class Settings(private val ctx: Context) {
 
     fun isQuiet(nowMin: Int) = quiet && Texts.inWindow(nowMin, quietFrom, quietTo)
 
+    /** Зимовий вигляд застосунку: null — ще не питали, true / false — вибір людини. Чи діє зараз — див. Winter.on. */
+    var winterLook: Boolean?
+        get() = if (sp.contains("winterLook")) sp.getBoolean("winterLook", false) else null
+        set(v) = sp.edit().apply { if (v == null) remove("winterLook") else putBoolean("winterLook", v) }.apply()
+
     // --- вигляд віджета
     /** Тема віджета: "dark" (типово), "light", "auto" — як у системі. Раніше була лише галочка «світла». */
     var themeMode: String

@@ -23,10 +23,13 @@ import android.provider.Settings as SysSettings
 class SettingsActivity : Activity() {
 
     private lateinit var s: Settings
+    private var winter: Winter? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Winter.theme(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        winter = Winter.dress(this)
         s = Settings(this)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         Ui.icon(findViewById(R.id.back), R.drawable.ic_back, "", size = 20)
@@ -52,6 +55,15 @@ class SettingsActivity : Activity() {
             visibility = if (Updater.base() == null) View.GONE else View.VISIBLE
             setOnClickListener { checkUpdate() }
         }
+        findViewById<Switch>(R.id.sw_winter).apply {
+            visibility = if (Winter.season()) View.VISIBLE else View.GONE
+            isChecked = Winter.on(context)
+            setOnCheckedChangeListener { _, v ->
+                if (v == Winter.on(context)) return@setOnCheckedChangeListener // відновлення стану після recreate()
+                s.winterLook = v
+                recreate()
+            }
+        }
         findViewById<Button>(R.id.faq).setOnClickListener { showFaq() }
         findViewById<Button>(R.id.contact).setOnClickListener {
             val c = Prefs(this, s.current)
@@ -61,6 +73,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        winter?.light(Prefs(this, s.current))
         showHome()
         showPerms()
         updateLive()

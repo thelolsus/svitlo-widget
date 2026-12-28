@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Увімкнути зиму?» — питаємо один раз. Гірлянду з кварталом (winter_scene) і сніг поверх вікна додає Winter.ask -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/winter_ask"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/winter_ask_bg">
+
+<ScrollView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="16dp">
+
+        <FrameLayout
+            android:id="@+id/winter_scene"
+            android:layout_width="match_parent"
+            android:layout_height="190dp"
+            android:background="@drawable/winter_ask_sky" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Увімкнути зиму?"
+            android:textColor="@color/text"
+            android:textSize="24sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="У застосунку падатиме сніг, а гірлянда горітиме, коли світло є, і гаснутиме, коли його немає."
+            android:textColor="#DCE6F2"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Віджет лишиться як був. Передумаєш — вимикач у налаштуваннях."
+            android:textColor="@color/muted"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="16dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/winter_no"
+                style="@style/BtnSecondary"
+                android:layout_width="0dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="Ні, дякую" />
+
+            <Button
+                android:id="@+id/winter_yes"
+                style="@style/BtnPrimary"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="Увімкнути" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
+</FrameLayout>
