@@ -9,6 +9,14 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Точний час нагадувань; без дозволу користувача — трохи неточно, але працює -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Кнопка «Видалити стару версію» після переїзду (у версії для Play цього дозволу немає); питає сама система -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <!-- Переїзд зі старого імені пакета на нове: обидва застосунки мають бачити один одного -->
+    <queries>
+        <package android:name="ua.svitlo.widget" />
+        <package android:name="com.srx8.svitlo" />
+    </queries>
 
     <application
         android:allowBackup="true"

@@ -8,25 +8,26 @@ plugins {
 // Репозиторій з релізами для автооновлення (owner/name). Передається з release.ps1: -PupdateRepo=...
 val updateRepo = (findProperty("updateRepo") as String?) ?: ""
 
-// Ім'я пакета для Google Play. ua.svitlo.widget там уже має чужий застосунок («Світло | Графіки відключень»),
-// тому версія для Play — окремий застосунок зі своїм ім'ям. Після першого завантаження в Console змінити його не можна.
-// Версія з GitHub лишається ua.svitlo.widget: з іншим ім'ям оновлення не встали б поверх уже встановленої.
+// Ім'я пакета — одне для GitHub і Google Play (з 10.4), змінити його в Play Console вже не можна.
+// До 10.3 версія з GitHub звалася ua.svitlo.widget; у Play це ім'я має чужий застосунок («Світло | Графіки відключень»).
 val playId = "com.srx8.svitlo"
+val oldId = "ua.svitlo.widget"
 
 android {
     namespace = "ua.svitlo.widget"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ua.svitlo.widget"
+        applicationId = playId
         // 21 = Android 5.0. java.time на 5–7 дає desugaring (див. compileOptions)
         minSdk = 21
         // Google Play з 31.08.2026 приймає нові застосунки лише під Android 16
         targetSdk = 36
-        versionCode = 33
-        versionName = "10.3"
+        versionCode = 34
+        versionName = "10.4"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("boolean", "PLAY", "false")
+        buildConfigField("boolean", "BRIDGE", "false")
         buildConfigField("String", "PLAY_ID", "\"$playId\"")
     }
 
@@ -71,6 +72,13 @@ android {
             buildConfigField("boolean", "PLAY", "true")
             matchingFallbacks += listOf("release")
         }
+        // Остання версія під старим ім'ям (SvitloWidget.apk у релізах): переводить людей на новий застосунок, див. Move.kt.
+        create("bridge") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("svitlo")
+            buildConfigField("boolean", "BRIDGE", "true")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -90,7 +98,7 @@ android {
 androidComponents {
     // Автоматичний захист Google Play приймає лише збірки від Android 7 (24). GitHub-версія далі ставиться від Android 5.
     beforeVariants(selector().withBuildType("play")) { it.minSdk = 24 }
-    onVariants(selector().withBuildType("play")) { it.applicationId.set(playId) }
+    onVariants(selector().withBuildType("bridge")) { it.applicationId.set(oldId) }
 }
 
 // Версія для Play на Android 5–6 не ставиться, тож там її й не перевіряємо (OldAndroidTest). У GitHub-версії перевіряються всі.

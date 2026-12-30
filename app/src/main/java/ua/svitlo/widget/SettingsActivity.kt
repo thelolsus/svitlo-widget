@@ -54,7 +54,7 @@ class SettingsActivity : Activity() {
 
         findViewById<Button>(R.id.check_update).apply {
             Ui.icon(this, R.drawable.ic_refresh, "Перевірити оновлення (зараз ${BuildConfig.VERSION_NAME})", Ui.GOLD)
-            visibility = if (Updater.base() == null) View.GONE else View.VISIBLE
+            visibility = if (Updater.base() == null || BuildConfig.BRIDGE) View.GONE else View.VISIBLE
             setOnClickListener { checkUpdate() }
         }
         findViewById<Switch>(R.id.sw_winter).apply {

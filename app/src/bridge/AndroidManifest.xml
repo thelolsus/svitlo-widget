@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Остання версія під старим ім'ям ua.svitlo.widget: віддає налаштування новому застосунку (див. Move.kt). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Відкритий, але відповідає лише застосункам із тим самим ключем підпису — перевірка в MoveProvider -->
+        <provider
+            android:name="ua.svitlo.widget.MoveProvider"
+            android:authorities="ua.svitlo.widget.move"
+            android:exported="true" />
+    </application>
+</manifest>

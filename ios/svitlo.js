@@ -1860,7 +1860,7 @@ const PAGE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__") ? `https
 
 function shareAndroid() {
   return "⚡ Світло — віджет відключень світла (Android)\n\n" +
-    (UPDATE_BASE ? `1. Завантаж і встанови APK: ${UPDATE_BASE}/SvitloWidget.apk\n` : "1. Попроси в мене APK і встанови.\n") +
+    (UPDATE_BASE ? `1. Завантаж і встанови APK: ${UPDATE_BASE}/Svitlo.apk\n` : "1. Попроси в мене APK і встанови.\n") +
     "Android попередить — це нормально для застосунків не з Play Маркету:\n" +
     "• якщо Chrome не дає скачати: ⋮ → «Завантаження» → «Все одно завантажити» (або інший браузер);\n" +
     "• Play Захист: «Детальніше» → «Все одно встановити» (вимикати його не треба).\n" +
@@ -1892,7 +1892,7 @@ function shareIphone() {
 function shareGroup() {
   return "⚡ Світло — віджет відключень світла\n" +
     "Чи є світло, графік вашої черги, екстрені відключення, нагадування перед відключенням.\n\n" +
-    (UPDATE_BASE ? `🤖 Android: ${UPDATE_BASE}/SvitloWidget.apk → «Вибрати область і адресу» → «Додати віджет».\n` : "🤖 Android: попроси APK → «Вибрати область і адресу» → «Додати віджет».\n") +
+    (UPDATE_BASE ? `🤖 Android: ${UPDATE_BASE}/Svitlo.apk → «Вибрати область і адресу» → «Додати віджет».\n` : "🤖 Android: попроси APK → «Вибрати область і адресу» → «Додати віджет».\n") +
     "Chrome чи Play Захист сваряться, бо застосунок не з Маркету — «Детальніше» → «Все одно встановити».\n\n" +
     (PAGE ? `🍏 iPhone (через Scriptable): ${PAGE}#-iphone\n❓ Нюанси й питання: ${PAGE}` : "🍏 iPhone — через безкоштовний Scriptable, пиши мені.")
 }

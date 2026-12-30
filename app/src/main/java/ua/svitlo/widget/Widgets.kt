@@ -269,7 +269,7 @@ object Widgets {
         rv.setTextColor(R.id.chip, if (ui.emergency) (if (t.light) 0xFFB91C1C.toInt() else 0xFFFFD4D4.toInt()) else t.sub)
 
         val failed = !refreshing && snap?.errors?.isNotEmpty() == true
-        val newVersion = Updater.available(ctx) != null
+        val newVersion = Updater.available(ctx) != null || Move.pending(ctx)
         rv.setViewVisibility(R.id.updated_box, View.VISIBLE)
         rv.setTextViewText(
             R.id.updated,

@@ -42,7 +42,7 @@ robocopy $src $build /MIR /XD build .gradle dist preview ios /XF local.propertie
 if (-not (Test-Path "$build\local.properties")) { [IO.File]::WriteAllText("$build\local.properties", "sdk.dir=C\:\\Android\\sdk`n") }
 Push-Location $build
 try {
-    $tasks = if ($SkipTests) { @('assembleRelease') } else { @('testDebugUnitTest', 'assembleRelease') }
+    $tasks = if ($SkipTests) { @('assembleRelease', 'assembleBridge') } else { @('testDebugUnitTest', 'assembleRelease', 'assembleBridge') }
     & cmd /c "C:\Android\gradle-8.9\bin\gradle.bat --no-daemon -q $($tasks -join ' ') -PupdateRepo=$repo 2>&1"
     if ($LASTEXITCODE -ne 0) { throw "Збірка не вдалася" }
 } finally { Pop-Location }
@@ -51,8 +51,11 @@ try {
 $out = "$src\dist\release"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
-Copy-Item "$build\app\build\outputs\apk\release\app-release.apk" "$out\SvitloWidget.apk"
-Copy-Item "$out\SvitloWidget.apk" "$src\dist\SvitloWidget.apk" -Force
+Copy-Item "$build\app\build\outputs\apk\release\app-release.apk" "$out\Svitlo.apk"
+# Перехідна збірка під старим ім'ям пакета: версії до 10.3 качають саме SvitloWidget.apk, тож вона потрібна в кожному релізі
+Copy-Item "$build\app\build\outputs\apk\bridge\app-bridge.apk" "$out\SvitloWidget.apk"
+foreach ($f in 'Svitlo.apk', 'SvitloWidget.apk') { if (-not (Test-Path "$out\$f")) { throw "Немає $f" } }
+Copy-Item "$out\Svitlo.apk" "$src\dist\Svitlo.apk" -Force
 # готові тексти для групи / друзів (генерує unit-тест)
 if (Test-Path "$build\app\build\share") {
     New-Item -ItemType Directory -Force "$src\dist\share" | Out-Null
@@ -66,9 +69,9 @@ $ver = [ordered]@{ versionCode = $code; versionName = $name; ios = $ios; notes =
 $tag = "v$code-ios$ios"
 & $gh release view $tag --repo $repo *> $null
 if ($LASTEXITCODE -eq 0) {
-    & $gh release upload $tag "$out\SvitloWidget.apk" "$out\svitlo.js" "$out\version.json" --repo $repo --clobber
+    & $gh release upload $tag "$out\Svitlo.apk" "$out\SvitloWidget.apk" "$out\svitlo.js" "$out\version.json" --repo $repo --clobber
 } else {
-    & $gh release create $tag "$out\SvitloWidget.apk" "$out\svitlo.js" "$out\version.json" --repo $repo --title "Світло $name" --notes $Notes --latest
+    & $gh release create $tag "$out\Svitlo.apk" "$out\SvitloWidget.apk" "$out\svitlo.js" "$out\version.json" --repo $repo --title "Світло $name" --notes $Notes --latest
 }
 if ($LASTEXITCODE -ne 0) { throw "Публікація не вдалася" }
 

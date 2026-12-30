@@ -133,7 +133,7 @@ open class MainActivity : Activity() {
         }
         findViewById<View>(R.id.perm_fix).setOnClickListener(openSettings)
 
-        findViewById<Button>(R.id.update_btn).setOnClickListener { doUpdate() }
+        findViewById<Button>(R.id.update_btn).setOnClickListener { doUpdate(it as Button) }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -203,6 +203,13 @@ open class MainActivity : Activity() {
         super.onResume()
         if (Winter.on(this) != (winter != null)) return recreate() // перемкнули в ⚙
         showUpdate()
+        showMove()
+        if (!setupMode) Move.sync(this) { // забрали налаштування або адреси зі старої версії
+            s.current = Settings(this).current
+            shownChannelPid = -1
+            Notifier.ensureChannels(this)
+            if (Winter.on(this) != (winter != null)) recreate() else { updateUi(); showMove(); showPermWarning(); refresh() }
+        }
         showPermWarning()
         updateUi() // адресу могли змінити в «Мій будинок»
         ticker.removeCallbacks(tick)
@@ -530,8 +537,34 @@ open class MainActivity : Activity() {
         }
     }
 
+    /** Переїзд на нове ім'я пакета: що зробити далі. */
+    private fun showMove() {
+        val c = if (setupMode) null else Move.card(this)
+        findViewById<View>(R.id.move_card).visibility = if (c == null) View.GONE else View.VISIBLE
+        if (c == null) return
+        findViewById<TextView>(R.id.move_title).text = c.title
+        findViewById<TextView>(R.id.move_text).text = c.text
+        for ((id, b) in listOf(R.id.move_main to c.main, R.id.move_extra to c.extra)) findViewById<Button>(id).apply {
+            visibility = if (b == null) View.GONE else View.VISIBLE
+            if (b == null || !isEnabled) return@apply // саме завантажується
+            text = b.first
+            setOnClickListener { move(this, b.second) }
+        }
+    }
+
+    private fun move(btn: Button, act: Move.Act) {
+        when (act) {
+            Move.Act.INSTALL -> doUpdate(btn)
+            Move.Act.OPEN_NEW -> Move.launch(this, Move.NEW)?.let { startExternal(it) }
+            Move.Act.OPEN_OLD -> Move.launch(this, Move.OLD)?.let { startExternal(it) }
+            Move.Act.ADD_WIDGET -> pinWidget()
+            Move.Act.DELETE_OLD -> startExternal(Move.deleteOld())
+        }
+    }
+
     private fun checkUpdate(manual: Boolean) {
         showUpdate()
+        if (BuildConfig.BRIDGE) return // далі — лише новий застосунок
         if (Updater.base() == null) {
             if (manual) toast("Автооновлення ще не налаштовані в цій збірці")
             return
@@ -548,8 +581,8 @@ open class MainActivity : Activity() {
         }.start()
     }
 
-    private fun doUpdate() {
-        val btn = findViewById<Button>(R.id.update_btn)
+    private fun doUpdate(btn: Button) {
+        val label = btn.text
         btn.isEnabled = false
         btn.text = "Завантажую…"
         Thread {
@@ -558,9 +591,9 @@ open class MainActivity : Activity() {
             }
             runOnUiThread {
                 btn.isEnabled = true
-                btn.text = "Оновити"
+                btn.text = label
                 r.onSuccess { f ->
-                    if (!Updater.install(this, f)) toast("Дозволь «Встановлення невідомих застосунків» для Світло віджет і натисни «Оновити» ще раз")
+                    if (!Updater.install(this, f)) toast("Дозволь «Встановлення невідомих застосунків» для Світло віджет і натисни «$label» ще раз")
                 }.onFailure { toast("Помилка: ${it.message}") }
             }
         }.start()
@@ -865,6 +898,16 @@ open class MainActivity : Activity() {
     private fun share() {
         val base = Updater.linksBase()
         val sched = "🗓  Мій графік на сьогодні й завтра — картинка"
+        if (BuildConfig.BRIDGE) { // стару збірку далі не роздаємо, лише посилання на нову
+            choose("Що надіслати?", listOf(sched, "🍏  Другу з iPhone — інструкція й код для Scriptable", "🔗  Посилання на сторінку")) { i ->
+                when (i) {
+                    0 -> shareSchedule()
+                    1 -> shareText(ShareKit.iphone(base))
+                    else -> shareText("⚡ Світло — віджет відключень світла для Android та iPhone: ${ShareKit.page(base)}")
+                }
+            }
+            return
+        }
         if (BuildConfig.PLAY) {
             // з Google Play APK не роздаємо — даємо посилання на Play і на iPhone-версію
             choose("Що надіслати?", listOf(sched, "🤖  Другу з Android — посилання на Google Play", "🍏  Другу з iPhone — інструкція й код для Scriptable")) { i ->
@@ -939,7 +982,7 @@ open class MainActivity : Activity() {
     private fun shareApk(caption: String) {
         try {
             val dir = File(cacheDir, "share").apply { mkdirs() }
-            val out = File(dir, "SvitloWidget.apk")
+            val out = File(dir, Updater.APK)
             File(applicationInfo.sourceDir).copyTo(out, overwrite = true)
             val uri = FileProvider.getUriForFile(this, "$packageName.files", out)
             val send = Intent(Intent.ACTION_SEND).apply {

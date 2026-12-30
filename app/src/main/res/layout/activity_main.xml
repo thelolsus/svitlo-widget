@@ -71,6 +71,39 @@
                 android:textSize="18sp" />
         </LinearLayout>
 
+        <!-- Переїзд на нове ім'я пакета (Move.kt) -->
+        <LinearLayout
+            android:id="@+id/move_card"
+            style="@style/Card"
+            android:background="@drawable/update_bg"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/move_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/move_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/move_main"
+                style="@style/BtnPrimary"
+                android:layout_marginTop="10dp" />
+
+            <Button
+                android:id="@+id/move_extra"
+                style="@style/BtnSecondary" />
+        </LinearLayout>
+
         <!-- Бракує дозволів -->
         <LinearLayout
             android:id="@+id/perm_card"

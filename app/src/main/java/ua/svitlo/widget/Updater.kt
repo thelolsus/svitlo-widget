@@ -9,6 +9,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -23,12 +24,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Автооновлення з GitHub Releases: version.json + SvitloWidget.apk в останньому релізі.
+ * Автооновлення з GitHub Releases: version.json + Svitlo.apk в останньому релізі.
+ * SvitloWidget.apk поруч — для тих, хто ще на старому імені пакета (див. Move.kt); його качають лише версії до 10.3.
  * Android без магазину не дає ставити тихо — показуємо системне вікно «Встановити».
  */
 object Updater {
     data class Info(val code: Int, val name: String, val notes: String)
 
+    const val APK = "Svitlo.apk"
     private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
 
     /** Сторінка релізів на GitHub — для посилань (iPhone-скрипт, «поділитися»). Є і в Play-збірці. */
@@ -62,7 +65,7 @@ object Updater {
     }
 
     fun available(ctx: Context): Info? {
-        if (BuildConfig.PLAY) return null // версію з Play оновлює сам Play, запис про оновлення з GitHub тут нічого не значить
+        if (BuildConfig.PLAY || BuildConfig.BRIDGE) return null // версію з Play оновлює сам Play, запис про оновлення з GitHub тут нічого не значить
         val sp = prefs(ctx)
         val code = sp.getInt("code", 0)
         if (code <= current()) return null
@@ -71,18 +74,20 @@ object Updater {
 
     /** З фонової задачі: не частіше разу на 6 год, і одне сповіщення на версію. */
     fun maybeCheck(ctx: Context) {
+        if (BuildConfig.BRIDGE) return Move.nudgeOnce(ctx)
         val sp = prefs(ctx)
         if (System.currentTimeMillis() - sp.getLong("lastCheck", 0) < CHECK_EVERY_MS) return
         val info = runCatching { check(ctx) }.getOrNull() ?: return
         if (sp.getInt("notified", 0) >= info.code) return
-        notify(ctx, info)
+        notify(ctx, "Світло: доступна версія ${info.name}", info.notes.ifBlank { "Натисни, щоб оновити" })
         sp.edit().putInt("notified", info.code).apply()
     }
 
-    private fun notify(ctx: Context, info: Info) {
+    /** false — сповіщення заборонені, людина його не побачила. */
+    fun notify(ctx: Context, title: String, text: String): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        ) return false
         if (Build.VERSION.SDK_INT >= 26) {
             ctx.getSystemService(NotificationManager::class.java)
                 ?.createNotificationChannel(NotificationChannel("updates", "Оновлення застосунку", NotificationManager.IMPORTANCE_DEFAULT))
@@ -94,13 +99,13 @@ object Updater {
         )
         val n = NotificationCompat.Builder(ctx, "updates")
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Світло: доступна версія ${info.name}")
-            .setContentText(info.notes.ifBlank { "Натисни, щоб оновити" })
-            .setStyle(NotificationCompat.BigTextStyle().bigText(info.notes.ifBlank { "Натисни, щоб оновити" }))
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(42, n) }
+        return runCatching { NotificationManagerCompat.from(ctx).notify(42, n) }.isSuccess
     }
 
     /** Качає APK у кеш. Лише з фонового потоку. */
@@ -108,8 +113,8 @@ object Updater {
         val b = base() ?: throw IOException("Оновлення не налаштовані")
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "SvitloWidget.apk")
-        val c = URL("$b/SvitloWidget.apk").openConnection() as HttpURLConnection
+        val out = File(dir, APK)
+        val c = URL("$b/$APK").openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 60_000
         try {
@@ -138,9 +143,18 @@ object Updater {
         // Перевіряємо, що це справді наш застосунок з тим самим ключем
         val pm = ctx.packageManager
         val arch = pm.getPackageArchiveInfo(out.path, 0) ?: throw IOException("Файл пошкоджено")
-        if (arch.packageName != ctx.packageName) throw IOException("Чужий пакет")
+        if (arch.packageName != if (BuildConfig.BRIDGE) Move.NEW else ctx.packageName) throw IOException("Чужий пакет")
+        // Оновлення з чужим ключем Android не поставить сам, а новий застосунок (переїзд) — поставив би
+        if (BuildConfig.BRIDGE && signers(pm.getPackageArchiveInfo(out.path, SIGS)).let { it.isEmpty() || it != signers(pm.getPackageInfo(ctx.packageName, SIGS)) })
+            throw IOException("Чужий підпис")
         return out
     }
+
+    @Suppress("DEPRECATION")
+    private const val SIGS = PackageManager.GET_SIGNATURES
+
+    @Suppress("DEPRECATION")
+    private fun signers(p: PackageInfo?): Set<String> = p?.signatures.orEmpty().map { it.toCharsString() }.toSet()
 
     /** Відкриває системне вікно встановлення. false — спершу треба дозволити встановлення з цього застосунку. */
     fun install(act: Activity, f: File): Boolean {
@@ -155,7 +169,7 @@ object Updater {
             FileProvider.getUriForFile(act, "${act.packageName}.files", f)
         } else {
             // Android 5–6: встановлювач не вміє content://, лише file:// з місця, яке він може прочитати
-            val ext = File(act.externalCacheDir ?: act.cacheDir, "SvitloWidget.apk")
+            val ext = File(act.externalCacheDir ?: act.cacheDir, APK)
             f.copyTo(ext, overwrite = true)
             ext.setReadable(true, false)
             Uri.fromFile(ext)

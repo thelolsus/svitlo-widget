@@ -55,11 +55,12 @@ class PlayBuildTest {
 
     @Test
     fun manifestSuitsTheStore() {
-        // ім'я для GitHub міняти не можна (оновлення не встануть поверх), а ua.svitlo.widget у Play зайняте чужим застосунком
-        assertEquals(if (play) "com.srx8.svitlo" else "ua.svitlo.widget", ctx.packageName)
+        // одне ім'я для GitHub і Play; старе (у Play воно зайняте чужим застосунком) — лише в перехідної збірки
+        assertEquals(if (BuildConfig.BRIDGE) "ua.svitlo.widget" else "com.srx8.svitlo", ctx.packageName)
         assertEquals("Google Play приймає нові застосунки лише під Android 16", 36, ctx.applicationInfo.targetSdkVersion)
         val perms = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
         assertEquals(!play, "android.permission.REQUEST_INSTALL_PACKAGES" in perms)
+        assertEquals(!play, "android.permission.REQUEST_DELETE_PACKAGES" in perms)
         assertEquals(!play, "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" in perms)
         assertTrue(perms.none { it.endsWith(".AD_ID") })
     }
@@ -98,7 +99,7 @@ class PlayBuildTest {
         val a = settings()
         val screen = texts(a.findViewById(android.R.id.content))
         assertTrue(screen.contains("Політика конфіденційності"))
-        assertEquals(!play && Updater.base() != null, a.findViewById<View>(R.id.check_update).visibility == View.VISIBLE)
+        assertEquals(!play && !BuildConfig.BRIDGE && Updater.base() != null, a.findViewById<View>(R.id.check_update).visibility == View.VISIBLE)
 
         a.findViewById<View>(R.id.faq).performClick()
         val dlg = ShadowAlertDialog.getLatestAlertDialog()
@@ -115,7 +116,7 @@ class PlayBuildTest {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.findViewById<View>(R.id.share).performClick()
         val menu = shadowOf(ShadowAlertDialog.getLatestAlertDialog())
-        assertEquals(!play, menu.items.any { it.contains("APK") })
+        assertEquals(!play && !BuildConfig.BRIDGE, menu.items.any { it.contains("APK") })
         if (!play) return
         while (shadowOf(a).nextStartedActivity != null) Unit
         menu.clickOnItem(1)
@@ -128,6 +129,6 @@ class PlayBuildTest {
     fun updateSavedByGithubVersionIsIgnoredInPlay() {
         ctx.getSharedPreferences("update", Context.MODE_PRIVATE).edit()
             .putInt("code", BuildConfig.VERSION_CODE + 1).putString("name", "99").putString("notes", "").commit()
-        if (play) assertNull(Updater.available(ctx)) else assertNotNull(Updater.available(ctx))
+        if (play || BuildConfig.BRIDGE) assertNull(Updater.available(ctx)) else assertNotNull(Updater.available(ctx))
     }
 }

@@ -158,7 +158,7 @@ object Notifier {
     fun status(ctx: Context) {
         val s = Settings(ctx)
         val nm = NotificationManagerCompat.from(ctx)
-        if (!s.statusNotif) {
+        if (!s.statusNotif || Move.silent(ctx)) {
             runCatching { nm.cancel(ID_STATUS) }
             return
         }
@@ -220,6 +220,7 @@ object Notifier {
 
     /** countdownTo — момент (мс), до якого в сповіщенні тікає зворотний відлік; після нього сповіщення прибирається. */
     private fun post(ctx: Context, ch: String, id: Int, title: String, body: String, pid: Int, countdownTo: Long? = null) {
+        if (Move.silent(ctx)) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
