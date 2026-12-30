@@ -230,7 +230,7 @@
             <Button
                 android:id="@+id/faq"
                 style="@style/BtnSecondary"
-                android:text="Нюанси: Play Захист, дозволи, iPhone" />
+                android:text="Нюанси й питання" />
 
             <Button
                 android:id="@+id/contact"
@@ -244,6 +244,17 @@
                 android:text="Тап по віджету — оновити зараз, шестерня — відкрити застосунок, «!» біля часу — що не так. Віджетів можна додати кілька, і для кожного вибрати свою адресу. На vivo/Xiaomi ще дозволь автозапуск у налаштуваннях телефона, інакше система може зупиняти оновлення."
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/privacy"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginBottom="-10dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:text="Політика конфіденційності"
+                android:textColor="@color/accent"
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

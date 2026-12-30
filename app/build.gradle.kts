@@ -8,19 +8,26 @@ plugins {
 // Репозиторій з релізами для автооновлення (owner/name). Передається з release.ps1: -PupdateRepo=...
 val updateRepo = (findProperty("updateRepo") as String?) ?: ""
 
+// Ім'я пакета для Google Play. ua.svitlo.widget там уже має чужий застосунок («Світло | Графіки відключень»),
+// тому версія для Play — окремий застосунок зі своїм ім'ям. Після першого завантаження в Console змінити його не можна.
+// Версія з GitHub лишається ua.svitlo.widget: з іншим ім'ям оновлення не встали б поверх уже встановленої.
+val playId = "com.srx8.svitlo"
+
 android {
     namespace = "ua.svitlo.widget"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ua.svitlo.widget"
         // 21 = Android 5.0. java.time на 5–7 дає desugaring (див. compileOptions)
         minSdk = 21
-        targetSdk = 35
-        versionCode = 29
-        versionName = "10.0"
+        // Google Play з 31.08.2026 приймає нові застосунки лише під Android 16
+        targetSdk = 36
+        versionCode = 31
+        versionName = "10.1"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("boolean", "PLAY", "false")
+        buildConfigField("String", "PLAY_ID", "\"$playId\"")
     }
 
     buildFeatures {
@@ -78,6 +85,10 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
     }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("play")) { it.applicationId.set(playId) }
 }
 
 dependencies {

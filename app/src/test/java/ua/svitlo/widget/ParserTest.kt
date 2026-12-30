@@ -612,7 +612,11 @@ class ParserTest {
         assertTrue(ShareKit.installer(base).contains("replace(/[^/]+$/,\"Світло.js\")"))
         // збірка без автооновлень — без посилань
         assertTrue(!ShareKit.android(null).contains("http") && !ShareKit.iphone(null).contains("const c="))
-        assertTrue(ShareKit.faq().contains("Play Захист"))
+        assertTrue(ShareKit.faq(play = false).contains("Play Захист") && ShareKit.faq(play = false).contains("Оновлення — з GitHub"))
+        // у Google Play не можна радити ставити APK чи вимикати Play Захист
+        val play = ShareKit.faq(play = true)
+        for (w in listOf("Play Захист", "APK", "Сканувати", "Обмежен", "обмежен", "Chrome", "встановлено не з")) assertTrue(w, !play.contains(w))
+        assertTrue(play.contains("Оновлення — з Google Play") && play.contains("іде лише в Yasno") && play.startsWith("🔋"))
         // короткий пост у групу влазить у підпис до APK — одне повідомлення
         val s = ShareKit.groupShort(base)
         assertTrue("short group post ${s.length} chars", s.length <= 1024)

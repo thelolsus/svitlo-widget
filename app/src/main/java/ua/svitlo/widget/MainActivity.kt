@@ -781,7 +781,8 @@ open class MainActivity : Activity() {
             pending?.let { handler.removeCallbacks(it) }
             if (!accept(q)) {
                 seq++
-                show(emptyList(), if (q.isBlank()) "Почни вводити — підказки з'являться тут" else "Ще кілька літер…")
+                // куди йде адреса — чесно й до того, як людина почала її вводити
+                show(emptyList(), if (q.isBlank()) "Пошук через Yasno: адреса йде лише туди" else "Ще кілька літер…")
                 return
             }
             cache[q]?.let { show(it, label(q, it)); return }

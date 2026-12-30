@@ -38,7 +38,7 @@ object Updater {
     /** Звідки ставити оновлення. У збірці для Google Play — нізвідки: оновлює сам Play. */
     fun base(): String? = if (BuildConfig.PLAY) null else linksBase()
 
-    const val PLAY_URL = "https://play.google.com/store/apps/details?id=ua.svitlo.widget"
+    const val PLAY_URL = "https://play.google.com/store/apps/details?id=" + BuildConfig.PLAY_ID
 
     fun parse(json: String): Info {
         val o = JSONObject(json)
@@ -62,6 +62,7 @@ object Updater {
     }
 
     fun available(ctx: Context): Info? {
+        if (BuildConfig.PLAY) return null // версію з Play оновлює сам Play, запис про оновлення з GitHub тут нічого не значить
         val sp = prefs(ctx)
         val code = sp.getInt("code", 0)
         if (code <= current()) return null

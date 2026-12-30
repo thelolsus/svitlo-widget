@@ -130,7 +130,7 @@ Telegram-канал СвітлоБота (t.me), Yasno, ДТЕК, Львівоб
 4. Тести: `gradlew testDebugUnitTest`.
 
 **Що поміняти у своїй версії**
-- `applicationId` в `app/build.gradle.kts` (наприклад `com.tvoie.imia.svitlo`) — інакше твоя версія конфліктуватиме з оригіналом на телефоні.
+- `applicationId` в `app/build.gradle.kts` (наприклад `com.tvoie.imia.svitlo`) — інакше твоя версія конфліктуватиме з оригіналом на телефоні. Якщо збираєш для Google Play, там само поміняй `playId`.
 - Назву — `app/src/main/res/values/strings.xml`; контакт для багів — пошук `rx8_n`.
 - Регіони й постачальники — `Regions.kt`; розбір каналів і графіків — `Parser.kt`; завантаження даних — `Repo.kt`; вигляд віджетів — `Widgets.kt` і `res/layout/widget*.xml`.
 - iPhone-версія — один файл `ios/svitlo.js` для [Scriptable](https://scriptable.app).

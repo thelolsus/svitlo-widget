@@ -193,12 +193,23 @@ class RenderPreviewTest {
         val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog
         val et = findView<android.widget.EditText>(dialog.window!!.decorView)!!
         val list = findView<android.widget.ListView>(dialog.window!!.decorView)!!
+        // ще до першої літери видно, куди піде адреса
+        dialogShot(dialog, "17_live_search_start")
+        val seen = arrayListOf<View>()
+        dialog.window!!.decorView.findViewsWithText(seen, "Пошук через Yasno: адреса йде лише туди", View.FIND_VIEWS_WITH_TEXT)
+        org.junit.Assert.assertEquals(1, seen.size)
         et.setText("бул. Бик")
         org.robolectric.shadows.ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS)
         // пошук іде у фоновому потоці — чекаємо, поки підказки з'являться
         repeat(50) { if (list.adapter.count == 0) { Thread.sleep(20); org.robolectric.shadows.ShadowLooper.idleMainLooper() } }
         org.junit.Assert.assertEquals("бул. Бикова Леоніда", list.adapter.getItem(0))
-        // знімок вікна
+        dialogShot(dialog, "17_live_search")
+        // тап по підказці
+        list.performItemClick(list, 0, 0)
+        org.junit.Assert.assertEquals("бул. Бикова Леоніда", picked?.name)
+    }
+
+    private fun dialogShot(dialog: android.app.Dialog, name: String) {
         val v = dialog.window!!.decorView
         val d = ctx.resources.displayMetrics.density
         v.measure(View.MeasureSpec.makeMeasureSpec((360 * d).toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec((560 * d).toInt(), View.MeasureSpec.AT_MOST))
@@ -206,10 +217,7 @@ class RenderPreviewTest {
         val bmp = Bitmap.createBitmap(v.measuredWidth, v.measuredHeight, Bitmap.Config.ARGB_8888)
         Canvas(bmp).also { it.drawColor(Color.rgb(11, 16, 22)); v.draw(it) }
         File("build/preview").mkdirs()
-        File("build/preview/17_live_search.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // тап по підказці
-        list.performItemClick(list, 0, 0)
-        org.junit.Assert.assertEquals("бул. Бикова Леоніда", picked?.name)
+        File("build/preview/$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private inline fun <reified T : View> findView(v: View): T? = findViewOf(v, T::class.java)

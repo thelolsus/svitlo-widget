@@ -36,7 +36,7 @@ class SettingsActivity : Activity() {
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         Ui.icon(findViewById(R.id.back), R.drawable.ic_back, "", size = 20)
         Ui.icon(findViewById(R.id.home_edit), R.drawable.ic_edit, "Змінити адресу, групу чи канал")
-        Ui.icon(findViewById(R.id.faq), R.drawable.ic_help, "Нюанси: Play Захист, дозволи, iPhone")
+        Ui.icon(findViewById(R.id.faq), R.drawable.ic_help, if (BuildConfig.PLAY) "Нюанси й питання" else "Нюанси: Play Захист, дозволи, iPhone")
         Ui.icon(findViewById(R.id.contact), R.drawable.ic_send, "Написати автору в Telegram · @${Contact.TG}")
         findViewById<View>(R.id.home_edit).setOnClickListener { startActivity(Intent(this, HomeActivity::class.java)) }
 
@@ -67,6 +67,7 @@ class SettingsActivity : Activity() {
             }
         }
         findViewById<Button>(R.id.faq).setOnClickListener { showFaq() }
+        findViewById<View>(R.id.privacy).setOnClickListener { startExternal(Intent(Intent.ACTION_VIEW, Uri.parse(ShareKit.PRIVACY))) }
         findViewById<Button>(R.id.contact).setOnClickListener {
             val c = Prefs(this, s.current)
             Contact.write(this, c.snapshot?.let { snap -> snap.errors.takeIf { it.isNotEmpty() }?.joinToString("\n") })
@@ -193,8 +194,9 @@ class SettingsActivity : Activity() {
             "Щойно СвітлоБот напише в канал, віджет оновиться одразу. Ще він оновлюється, коли вмикаєш екран, і щохвилини підправляє час. " +
                 "Підпишись на канал у Telegram і не вимикай у ньому сповіщення."
         } else {
-            "Застосунок читатиме лише сповіщення Telegram з твоїх каналів СвітлоБота — і одразу оновлюватиме віджет. " +
-                "Якщо Android пише «Обмежене налаштування»: Налаштування → Застосунки → Світло віджет → ⋮ → «Дозволити обмежені налаштування», потім знову сюди."
+            "Застосунок читатиме лише сповіщення Telegram з твоїх каналів СвітлоБота — і одразу оновлюватиме віджет." +
+                // «обмежені налаштування» бувають лише в застосунків, поставлених з файлу
+                if (BuildConfig.PLAY) "" else " Якщо Android пише «Обмежене налаштування»: Налаштування → Застосунки → Світло віджет → ⋮ → «Дозволити обмежені налаштування», потім знову сюди."
         }
         findViewById<Button>(R.id.notif_access).apply {
             text = if (on) "Доступ до сповіщень: увімкнено" else "Увімкнути миттєві оновлення"
@@ -442,10 +444,10 @@ class SettingsActivity : Activity() {
     private fun showFaq() {
         AlertDialog.Builder(this)
             .setTitle("Нюанси й питання")
-            .setMessage(ShareKit.faq())
+            .setMessage(ShareKit.faq(BuildConfig.PLAY))
             .setPositiveButton("Зрозуміло", null)
             .apply {
-                Updater.linksBase()?.let { b ->
+                Updater.base()?.let { b -> // у версії з Google Play немає: на сторінці лежить APK
                     setNeutralButton("Сторінка") { _, _ -> ShareKit.page(b)?.let { startExternal(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
                 }
             }
