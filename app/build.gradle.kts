@@ -88,7 +88,14 @@ android {
 }
 
 androidComponents {
+    // Автоматичний захист Google Play приймає лише збірки від Android 7 (24). GitHub-версія далі ставиться від Android 5.
+    beforeVariants(selector().withBuildType("play")) { it.minSdk = 24 }
     onVariants(selector().withBuildType("play")) { it.applicationId.set(playId) }
+}
+
+// Версія для Play на Android 5–6 не ставиться, тож там її й не перевіряємо (OldAndroidTest). У GitHub-версії перевіряються всі.
+tasks.withType<Test>().matching { it.name == "testPlayUnitTest" }.configureEach {
+    systemProperty("robolectric.enabledSdks", "24,34")
 }
 
 dependencies {
