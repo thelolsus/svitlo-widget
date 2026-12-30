@@ -3,6 +3,8 @@
 // icon-color: deep-green; icon-glyph: bolt;
 
 // ⚡ Світло — віджет відключень для iPhone (Scriptable)
+// Copyright (C) 2026 thelolsus — https://github.com/thelolsus/svitlo-widget
+// SPDX-License-Identifier: GPL-3.0-only
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 

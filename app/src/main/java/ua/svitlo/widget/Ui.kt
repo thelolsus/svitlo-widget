@@ -1,3 +1,5 @@
+// Copyright (C) 2026 thelolsus — https://github.com/thelolsus/svitlo-widget
+// SPDX-License-Identifier: GPL-3.0-only
 package ua.svitlo.widget
 
 import android.graphics.Canvas
