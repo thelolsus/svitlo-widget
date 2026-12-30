@@ -40,7 +40,7 @@ data class Theme(
         val DARK = Theme(
             false, 0xFFFFFFFF.toInt(), 0xB3FFFFFF.toInt(), 0x80FFFFFF.toInt(), 0x66FFFFFF,
             0xFF4ADE80.toInt(), 0xFFF87171.toInt(), 0xFFFBBF24.toInt(), 0xFF94A3B8.toInt(),
-            0x33FFFFFF, 0xFF0E141B.toInt(), 0xFFFFFFFF.toInt(),
+            0x33FFFFFF, 0xFF0F1D35.toInt(), 0xFFFFFFFF.toInt(),
         )
         val LIGHT = Theme(
             true, 0xFF0F172A.toInt(), 0xFF475569.toInt(), 0xFF64748B.toInt(), 0xFF94A3B8.toInt(),
@@ -482,16 +482,10 @@ object Widgets {
             val label = if (tiny && countdown.second == "до кінця відкл.") "до кінця" else countdown.second
             c.drawText(label, cx, cx + if (tiny) 74f else 56f, lab)
         } else {
-            val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = 92f
-                textAlign = Paint.Align.CENTER
-            }
-            val emoji = when (kind) {
-                Kind.ON -> "💡"
-                Kind.OFF -> "🕯️"
-                Kind.UNKNOWN -> "⚡"
-            }
-            c.drawText(emoji, cx, cx + (if (group.isNotEmpty()) 18f else 32f), icon)
+            // куля з іконки; під нею — номер групи
+            val cy = cx - if (group.isNotEmpty()) 18f else 0f
+            val half = if (group.isNotEmpty()) 64 else 76
+            Orb(kind, rim = false).apply { setBounds(cx.toInt() - half, cy.toInt() - half, cx.toInt() + half, cy.toInt() + half) }.draw(c)
             if (group.isNotEmpty()) {
                 val g = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = t.sub
@@ -499,7 +493,7 @@ object Widgets {
                     textAlign = Paint.Align.CENTER
                     typeface = Typeface.DEFAULT_BOLD
                 }
-                c.drawText(group, cx, cx + 64f, g)
+                c.drawText(group, cx, cx + 72f, g)
             }
         }
 

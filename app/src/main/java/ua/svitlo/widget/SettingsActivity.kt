@@ -28,15 +28,15 @@ class SettingsActivity : Activity() {
     private var winter: Winter? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        Winter.theme(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
         winter = Winter.dress(this)
+        if (winter == null) Glow.dress(this)
         s = Settings(this)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         Ui.icon(findViewById(R.id.back), R.drawable.ic_back, "", size = 20)
-        Ui.icon(findViewById(R.id.home_edit), R.drawable.ic_edit, "Змінити адресу, групу чи канал")
-        Ui.icon(findViewById(R.id.faq), R.drawable.ic_help, if (BuildConfig.PLAY) "Нюанси й питання" else "Нюанси: Play Захист, дозволи, iPhone")
+        Ui.icon(findViewById(R.id.home_edit), R.drawable.ic_edit, "Змінити адресу, групу чи канал", Ui.GOLD)
+        Ui.icon(findViewById(R.id.faq), R.drawable.ic_help, if (BuildConfig.PLAY) "Нюанси й питання" else "Нюанси: Play Захист, дозволи, iPhone", Ui.GOLD)
         Ui.icon(findViewById(R.id.contact), R.drawable.ic_send, "Написати автору в Telegram · @${Contact.TG}")
         findViewById<View>(R.id.home_edit).setOnClickListener { startActivity(Intent(this, HomeActivity::class.java)) }
 
@@ -53,7 +53,7 @@ class SettingsActivity : Activity() {
         setupLook()
 
         findViewById<Button>(R.id.check_update).apply {
-            Ui.icon(this, R.drawable.ic_refresh, "Перевірити оновлення (зараз ${BuildConfig.VERSION_NAME})")
+            Ui.icon(this, R.drawable.ic_refresh, "Перевірити оновлення (зараз ${BuildConfig.VERSION_NAME})", Ui.GOLD)
             visibility = if (Updater.base() == null) View.GONE else View.VISIBLE
             setOnClickListener { checkUpdate() }
         }
@@ -99,9 +99,9 @@ class SettingsActivity : Activity() {
                 setPadding(0, dp(10), 0, 0)
                 addView(TextView(this@SettingsActivity).apply {
                     gravity = Gravity.CENTER
-                    setTextColor(0xFF0B1016.toInt())
+                    setTextColor(col(R.color.on_accent))
                     Ui.icon(this, R.drawable.ic_check, "")
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col(R.color.accent)) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col(R.color.ok)) }
                 }, LinearLayout.LayoutParams(dp(26), dp(26)))
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -129,11 +129,11 @@ class SettingsActivity : Activity() {
             val mark = TextView(this).apply {
                 gravity = Gravity.CENTER
                 textSize = 15f
-                setTextColor(0xFF0B1016.toInt())
+                setTextColor(col(R.color.on_accent))
                 if (c.ok) Ui.icon(this, R.drawable.ic_check, "") else text = "!"
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(if (c.ok) col(R.color.accent) else if (c.important) 0xFFF87171.toInt() else 0xFFFBBF24.toInt())
+                    setColor(if (c.ok) col(R.color.ok) else if (c.important) 0xFFF87171.toInt() else 0xFFFBBF24.toInt())
                 }
             }
             row.addView(mark, LinearLayout.LayoutParams(dp(26), dp(26)))
@@ -157,7 +157,7 @@ class SettingsActivity : Activity() {
                     text = "Дозволити"
                     textSize = 13f
                     gravity = Gravity.CENTER
-                    setTextColor(0xFF0B1016.toInt())
+                    setTextColor(col(R.color.on_accent))
                     setBackgroundResource(R.drawable.btn_primary)
                     setPadding(dp(14), 0, dp(14), 0)
                     setOnClickListener { c.fix(this@SettingsActivity) }
@@ -200,11 +200,11 @@ class SettingsActivity : Activity() {
         }
         findViewById<Button>(R.id.notif_access).apply {
             text = if (on) "Доступ до сповіщень: увімкнено" else "Увімкнути миттєві оновлення"
-            // зелена кнопка — лише поки є що вмикати
+            // золота кнопка — лише поки є що вмикати
             setBackgroundResource(if (on) R.drawable.btn_secondary else R.drawable.btn_primary)
-            setTextColor(if (on) col(R.color.text) else 0xFF0B1016.toInt())
+            setTextColor(if (on) col(R.color.text) else col(R.color.on_accent))
         }
-        Ui.icon(findViewById(R.id.interval), R.drawable.ic_clock, "Перевіряти кожні: ${s.interval} хв")
+        Ui.icon(findViewById(R.id.interval), R.drawable.ic_clock, "Перевіряти кожні: ${s.interval} хв", Ui.GOLD)
     }
 
     /**
@@ -281,11 +281,11 @@ class SettingsActivity : Activity() {
 
     private fun updateNotifUi() {
         findViewById<Button>(R.id.remind_time).apply {
-            Ui.icon(this, R.drawable.ic_clock, "Нагадувати за ${s.remindMinutes} хв")
+            Ui.icon(this, R.drawable.ic_clock, "Нагадувати за ${s.remindMinutes} хв", Ui.GOLD)
             visibility = if (s.notifyRemind) View.VISIBLE else View.GONE
         }
         findViewById<Button>(R.id.quiet_time).apply {
-            Ui.icon(this, R.drawable.ic_moon, "Тихо з ${Texts.hhmm(s.quietFrom)} до ${Texts.hhmm(s.quietTo)}")
+            Ui.icon(this, R.drawable.ic_moon, "Тихо з ${Texts.hhmm(s.quietFrom)} до ${Texts.hhmm(s.quietTo)}", Ui.GOLD)
             visibility = if (s.quiet) View.VISIBLE else View.GONE
         }
     }
@@ -384,11 +384,11 @@ class SettingsActivity : Activity() {
         val opacity = findViewById<Button>(R.id.opacity_btn)
         fun texts() {
             when (s.themeMode) {
-                "light" -> Ui.icon(theme, R.drawable.ic_sun, "Світла тема")
-                "dark" -> Ui.icon(theme, R.drawable.ic_moon, "Темна тема")
-                else -> Ui.icon(theme, R.drawable.ic_auto, "Як у системі")
+                "light" -> Ui.icon(theme, R.drawable.ic_sun, "Світла тема", Ui.GOLD)
+                "dark" -> Ui.icon(theme, R.drawable.ic_moon, "Темна тема", Ui.GOLD)
+                else -> Ui.icon(theme, R.drawable.ic_auto, "Як у системі", Ui.GOLD)
             }
-            Ui.icon(opacity, R.drawable.ic_opacity, "Фон: ${s.opacity}%")
+            Ui.icon(opacity, R.drawable.ic_opacity, "Фон: ${s.opacity}%", Ui.GOLD)
         }
         fun changed() {
             texts()

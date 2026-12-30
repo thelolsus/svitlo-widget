@@ -69,10 +69,10 @@ open class MainActivity : Activity() {
     private lateinit var info: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        Winter.theme(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         winter = Winter.dress(this)
+        if (winter == null) Glow.dress(this)
         s = Settings(this)
         // екран може перестворитися (поворот, зимовий вигляд), а те, з чим його відкрили, виконуємо лише раз
         val first = savedInstanceState == null
@@ -124,11 +124,10 @@ open class MainActivity : Activity() {
         val openSettings = View.OnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         if (setupMode) {
             keepFieldAboveKeyboard()
-            Ui.icon(findViewById(R.id.title), R.drawable.ic_home, "Мій будинок", Ui.GREEN, 26)
+            Ui.icon(findViewById(R.id.title), R.drawable.ic_home, "Мій будинок", Ui.GOLD, 26)
             findViewById<TextView>(R.id.subtitle).text = "Адреса, група і канал СвітлоБота"
             findViewById<TextView>(R.id.settings_btn).apply { Ui.icon(this, R.drawable.ic_back, ""); contentDescription = "Назад"; setOnClickListener { finish() } }
         } else {
-            Ui.icon(findViewById(R.id.title), R.drawable.ic_bolt, "Світло", Ui.AMBER, 26)
             Ui.icon(findViewById(R.id.settings_btn), R.drawable.ic_gear, "", size = 20)
             findViewById<View>(R.id.settings_btn).setOnClickListener(openSettings)
         }
@@ -142,10 +141,10 @@ open class MainActivity : Activity() {
         }
         Notifier.ensureChannels(this)
         checkUpdate(manual = false)
-        Ui.icon(findViewById(R.id.pin), R.drawable.ic_add, "Віджет")
-        Ui.icon(findViewById(R.id.share), R.drawable.ic_share, "Поділитися")
-        Ui.icon(findViewById(R.id.sources_check), R.drawable.ic_refresh, "Перевірити")
-        Ui.icon(findViewById(R.id.sources_copy), R.drawable.ic_copy, "Скопіювати")
+        Ui.icon(findViewById(R.id.pin), R.drawable.ic_add, "Віджет", Ui.GOLD)
+        Ui.icon(findViewById(R.id.share), R.drawable.ic_share, "Поділитися", Ui.GOLD)
+        Ui.icon(findViewById(R.id.sources_check), R.drawable.ic_refresh, "Перевірити", Ui.GOLD)
+        Ui.icon(findViewById(R.id.sources_copy), R.drawable.ic_copy, "Скопіювати", Ui.GOLD)
         findViewById<Button>(R.id.pin).setOnClickListener { pinWidget() }
         findViewById<Button>(R.id.sources_check).setOnClickListener { toast("Перевіряю…"); refresh() }
         findViewById<Button>(R.id.sources_copy).setOnClickListener { copyDiagnostics() }
@@ -302,7 +301,7 @@ open class MainActivity : Activity() {
     private fun updateUi() {
         val c = cfg
         val r = c.regionDef
-        Ui.icon(findViewById(R.id.profile_btn), R.drawable.ic_place, c.name, Ui.GREEN, 16, after = R.drawable.ic_more)
+        Ui.icon(findViewById(R.id.profile_btn), R.drawable.ic_place, c.name, Ui.GOLD, 16, after = R.drawable.ic_more)
         if (!setupMode) findViewById<TextView>(R.id.subtitle).text = listOfNotNull(
             c.group.takeIf { it.isNotBlank() }?.let { "Група $it" },
             r?.title,
@@ -382,13 +381,12 @@ open class MainActivity : Activity() {
         val snap = c.snapshot
         val now = ZonedDateTime.now(KYIV)
         val ui = Texts.state(snap, now, c.channel.isNotBlank())
-        val w = winter != null
         findViewById<View>(R.id.now_card).setBackgroundResource(
             when {
-                ui.emergency -> if (w) R.drawable.bg_w_warn else R.drawable.bg_warn
-                ui.kind == Kind.ON -> if (w) R.drawable.bg_w_on else R.drawable.bg_on
-                ui.kind == Kind.OFF -> if (w) R.drawable.bg_w_off else R.drawable.bg_off
-                else -> if (w) R.drawable.bg_w_unknown else R.drawable.bg_unknown
+                ui.emergency -> R.drawable.now_warn
+                ui.kind == Kind.ON -> R.drawable.now_on
+                ui.kind == Kind.OFF -> R.drawable.now_off
+                else -> R.drawable.now_unknown
             },
         )
         val acc = when {
@@ -397,7 +395,7 @@ open class MainActivity : Activity() {
             ui.kind == Kind.OFF -> 0xFFF87171.toInt()
             else -> col(R.color.muted)
         }
-        findViewById<TextView>(R.id.now_emoji).text = when (ui.kind) { Kind.ON -> "💡"; Kind.OFF -> "🕯️"; Kind.UNKNOWN -> "⚡" }
+        findViewById<View>(R.id.now_orb).background = Orb(ui.kind)
         findViewById<TextView>(R.id.now_title).text = ui.title
         findViewById<TextView>(R.id.now_sub).apply {
             text = listOfNotNull(ui.sub.ifEmpty { null }, Texts.voltLabel(snap, short = true)).joinToString(" · ")

@@ -149,6 +149,31 @@ class WinterTest {
         shot(open<HomeActivity>(true), "home")
     }
 
+    /** Звичайний вигляд (без зими): ті самі екрани в стилі іконки. */
+    @Test
+    fun plainPictures() {
+        Settings(ctx).winterLook = false
+        val on = open<MainActivity>(true)
+        shot(on, "plain_on")
+        shot(on, "plain_on_scrolled", scroll = 60)
+        shot(on, "plain_on_bottom", bottom = true)
+        MainActivity::class.java.getDeclaredMethod("profileMenu").apply { isAccessible = true }.invoke(on)
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        save(d.window!!.decorView.apply {
+            measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
+            layout(0, 0, measuredWidth, measuredHeight)
+        }, "plain_menu")
+        d.dismiss()
+        shot(open<MainActivity>(false), "plain_off")
+        val set = open<SettingsActivity>(true)
+        shot(set, "plain_settings")
+        shot(set, "plain_settings_mid", scroll = 620)
+        shot(set, "plain_settings_bottom", bottom = true)
+        shot(open<HomeActivity>(true), "plain_home")
+        shot(open<MainActivity>(null), "plain_unknown")
+        shot(open<MainActivity>(null, configured = false), "plain_welcome")
+    }
+
     @Test
     fun welcomePicture() {
         shot(open<MainActivity>(null, configured = false).also { ShadowSystemClock.advanceBy(Duration.ofSeconds(3)) }, "welcome")

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Кнопки в шапці: фон там світліший, тому вони темніші за решту і з тонким краєм -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33FFFFFF">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <solid android:color="?attr/svCard" />
+            <stroke android:width="1dp" android:color="?attr/svCardLine" />
+        </shape>
+    </item>
+</ripple>

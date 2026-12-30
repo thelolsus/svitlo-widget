@@ -17,6 +17,8 @@ object Ui {
     const val GREEN = 0xFF4ADE80.toInt()
     const val RED = 0xFFF87171.toInt()
     const val AMBER = 0xFFFBBF24.toInt()
+    /** Золото з іконки: значки в кнопках і вибране. Для стану світла не вживаємо. */
+    const val GOLD = 0xFFF6CD84.toInt()
 
     /** Символ, замість якого малюється значок. Не пробіл: самотній пробіл Android не малює. */
     private const val MARK = "\uFFFC"

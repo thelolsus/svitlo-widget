@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0B1016</color>
-    <color name="card">#151C25</color>
+    <!-- Кольори з іконки: нічна синь і золоте світло. Зелений і червоний — лише для світла та графіка -->
+    <color name="bg_top">#1C3557</color>
+    <color name="bg">#112340</color>
+    <color name="bg_low">#0B1628</color>
+    <color name="card">#152745</color>
     <color name="text">#F1F5F9</color>
-    <color name="muted">#94A3B8</color>
-    <color name="hint">#5B6878</color>
-    <color name="accent">#4ADE80</color>
+    <color name="muted">#9FADC3</color>
+    <color name="hint">#7485A1</color>
+    <color name="accent">#F6CD84</color>
+    <!-- Текст на золотій кнопці -->
+    <color name="on_accent">#15203A</color>
+    <color name="ok">#4ADE80</color>
 
-    <!-- Зимовий вигляд: нічне небо згори донизу -->
-    <color name="winter_top">#15294B</color>
-    <color name="winter_mid">#0E1C34</color>
-    <color name="winter_low">#0A1322</color>
-    <color name="winter_card">#14233C</color>
-
-    <!-- Кольори поверхонь застосунку, різні у звичайній і зимовій темі. У віджетах їх уживати не можна: там теми немає -->
+    <!-- Кольори поверхонь застосунку. У віджетах їх уживати не можна: там теми немає -->
     <attr name="svCard" format="color" />
     <attr name="svCardLine" format="color" />
     <attr name="svBtn" format="color" />
@@ -24,32 +24,19 @@
 
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
-        <item name="android:colorPrimary">@color/bg</item>
-        <item name="android:colorPrimaryDark">@color/bg</item>
+        <item name="android:colorPrimary">@color/bg_top</item>
+        <item name="android:colorPrimaryDark">@color/bg_top</item>
         <item name="android:colorAccent">@color/accent</item>
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg_top</item>
+        <item name="android:navigationBarColor">@color/bg_low</item>
         <item name="android:alertDialogTheme">@style/Dialog</item>
         <item name="svCard">@color/card</item>
-        <item name="svCardLine">#0FFFFFFF</item>
-        <item name="svBtn">#1F2833</item>
-        <item name="svSegTrack">#0E141B</item>
-        <item name="svSegOn">#2A3543</item>
-        <item name="svField">#0B1016</item>
-        <item name="svFieldLine">#2A3441</item>
-    </style>
-
-    <style name="AppTheme.Winter">
-        <item name="android:windowBackground">@color/winter_mid</item>
-        <item name="android:statusBarColor">@color/winter_top</item>
-        <item name="android:navigationBarColor">@color/winter_low</item>
-        <item name="svCard">@color/winter_card</item>
-        <item name="svCardLine">#1F9CC8FF</item>
-        <item name="svBtn">#213556</item>
-        <item name="svSegTrack">#0D1930</item>
+        <item name="svCardLine">#4DF0CB8C</item>
+        <item name="svBtn">#203556</item>
+        <item name="svSegTrack">#0E1B31</item>
         <item name="svSegOn">#2B4369</item>
-        <item name="svField">#0D1930</item>
-        <item name="svFieldLine">#2B4369</item>
+        <item name="svField">#0E1B31</item>
+        <item name="svFieldLine">#33496E</item>
     </style>
 
     <!-- Вікно «Увімкнути зиму?»: фон і заокруглення малює сам вміст -->
@@ -60,6 +47,13 @@
 
     <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+    </style>
+
+    <!-- Порожнє вікно, поверх якого «Яку адресу показувати?», коли ставлять віджет -->
+    <style name="WidgetConfig" parent="@android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
     </style>
 
     <style name="Card">
@@ -129,7 +123,7 @@
 
     <style name="BtnPrimary" parent="BtnBase">
         <item name="android:background">@drawable/btn_primary</item>
-        <item name="android:textColor">#0B1016</item>
+        <item name="android:textColor">@color/on_accent</item>
     </style>
 
     <style name="BtnTelegram" parent="BtnBase">

@@ -18,11 +18,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
-import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -41,22 +39,19 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Зимовий вигляд екранів застосунку: нічне небо, сніг, гірлянда, шапки снігу на картках і засніжений квартал унизу.
+ * Зимовий вигляд екранів застосунку: замість дуг угорі — сніг, гірлянда, шапки снігу на картках і засніжений квартал унизу.
  * Гірлянда й вікна живуть за станом світла: є — горять, немає — темні, лише де-не-де свічка.
  * Це тільки прикраса: дотики проходять крізь сніг, TalkBack її не читає, віджетів вона не торкається.
  */
 class Winter private constructor(a: Activity) {
 
     private val garland = Garland(a)
-    private val town = Town(a, 1f, a.col(R.color.winter_low))
+    private val town = Town(a, 1f, a.col(R.color.bg_low))
 
     init {
         val content = a.findViewById<ViewGroup>(android.R.id.content)
         val scroll = content.getChildAt(0) as ViewGroup
-        scroll.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(a.col(R.color.winter_top), a.col(R.color.winter_mid), a.col(R.color.winter_low)),
-        )
+        Glow.dress(a, arcs = false)
         (scroll as ScrollView).isFillViewport = true
         val page = scroll.getChildAt(0) as LinearLayout
         val k = a.resources.displayMetrics.density
@@ -115,21 +110,20 @@ class Winter private constructor(a: Activity) {
         fun ask(a: Activity): Dialog {
             val s = Settings(a)
             val dm = a.resources.displayMetrics
-            val ctx = ContextThemeWrapper(a, R.style.AppTheme_Winter) // кнопки — в зимових кольорах, хоч сам екран ще звичайний
-            val v = LayoutInflater.from(ctx).inflate(R.layout.winter_ask, FrameLayout(ctx), false) as FrameLayout
+            val v = LayoutInflater.from(a).inflate(R.layout.winter_ask, FrameLayout(a), false) as FrameLayout
             v.clipToOutline = true
             val full = ViewGroup.LayoutParams.MATCH_PARENT
             // на низькому екрані (телефон боком) чи з великим шрифтом сцена менша, щоб кнопки було видно без прокрутки
             val high = (dm.heightPixels / dm.density - 290 * a.resources.configuration.fontScale).coerceIn(90f, 190f)
-            val garland = Garland(ctx).apply { kind = Kind.ON }
-            val town = Town(ctx, high / 264, a.col(R.color.winter_card)).apply { kind = Kind.ON }
+            val garland = Garland(a).apply { kind = Kind.ON }
+            val town = Town(a, high / 264, a.col(R.color.card)).apply { kind = Kind.ON }
             v.findViewById<FrameLayout>(R.id.winter_scene).apply {
                 layoutParams.height = (high * dm.density).toInt()
                 clipChildren = false // сяйво лампочок ширше за саму гірлянду
                 addView(town, full, full)
                 addView(garland, full, (40 * dm.density).toInt())
             }
-            v.addView(Snow(ctx, v.getChildAt(0), garland), full, full)
+            v.addView(Snow(a, v.getChildAt(0), garland), full, full)
             val d = Dialog(a, R.style.WinterAsk)
             d.setContentView(v)
             fun answer(yes: Boolean) {
@@ -144,11 +138,6 @@ class Winter private constructor(a: Activity) {
             d.show()
             d.window?.setLayout(min((dm.widthPixels * 0.92f).toInt(), (380 * dm.density).toInt()), ViewGroup.LayoutParams.WRAP_CONTENT)
             return d
-        }
-
-        /** Перед super.onCreate: кольори карток, кнопок і системних смуг беруться з теми. */
-        fun theme(a: Activity) {
-            if (on(a)) a.setTheme(R.style.AppTheme_Winter)
         }
 
         /** Після setContentView. null — зимовий вигляд вимкнено. */
@@ -334,7 +323,7 @@ private class Garland(ctx: Context) : View(ctx) {
 
     private val k = resources.displayMetrics.density
     private var since = SystemClock.uptimeMillis()
-    private val colors = intArrayOf(0xFFFFC44D.toInt(), 0xFFFF6B5E.toInt(), 0xFF5BE08A.toInt(), 0xFF6CB8FF.toInt())
+    private val colors = intArrayOf(0xFFFFC44D.toInt(), 0xFFFFE3AE.toInt(), 0xFFFF9C57.toInt(), 0xFF7FB4F5.toInt()) // золото, шампань, мідь і синь з іконки
     private val halos = colors.map { glow(96, it, 0.05f) }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val soft = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
