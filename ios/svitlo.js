@@ -8,7 +8,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 21
+const VERSION = 22
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -102,6 +102,11 @@ function profileFromParam(param) {
 // ---------------------------------------------------------------- утиліти часу
 
 const pad2 = n => String(n).padStart(2, "0")
+// «Екстрені» без проміжків — це про сьогодні: графік на завтра просто ще не опубліковано
+function tomorrowOf(snap, now) {
+  const d = snap.tomorrow
+  return d && d.date === ymd(addDays(now, 1)) && (d.ranges.length || d.status !== "EmergencyShutdowns") ? d : null
+}
 const ymd = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
 const hhmm = min => { const m = min > 0 && min % 1440 === 0 ? 1440 : min % 1440; return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}` }
@@ -942,6 +947,8 @@ function uiState(snap, now) {
   const up = ranges.find(r => r.s > nowMin)
   const emergency = isEmergency(snap)
   const hasSched = ranges.length > 0 || (snap.today && snap.today.status === "ScheduleApplies")
+  // відключення сьогодні були, але всі вже позаду
+  const hadToday = !!snap.today && snap.today.date === ymd(now) && snap.today.ranges.length > 0
   const live = !!cfg.channel && snap.powerOn != null
   const kind = live ? (snap.powerOn ? "on" : "off") : hasSched ? (cur ? "off" : "on") : "unknown"
   const span = r => `${r.s >= 1440 ? "завтра " : ""}${hhmm(r.s)}–${hhmm(r.e)}`
@@ -951,7 +958,7 @@ function uiState(snap, now) {
   else if (live) sub = ""
   else if (cur) sub = `за графіком · ще ${dur(cur.e - nowMin)}`
   else if (up) sub = `за графіком · ще ${dur(up.s - nowMin)}`
-  else if (hasSched) sub = "за графіком · без відключень"
+  else if (hasSched) sub = hadToday ? "за графіком · до кінця доби" : "за графіком · без відключень"
   else sub = "немає даних про світло"
   let next
   const repairUntil = snap.notice && (/до\s*(\d{1,2}:\d{2})/.exec(snap.notice) || [])[1]
@@ -963,7 +970,7 @@ function uiState(snap, now) {
   else if (!live && cur) next = `Увімкнуть о ${hhmm(cur.e)}`
   else if (!live && up) next = `Відключення: ${span(up)}`
   else if (live && snap.tgNext) next = snap.tgNext
-  else if (hasSched) next = "Сьогодні без відключень"
+  else if (hasSched) next = hadToday ? "Сьогодні більше без відключень" : "Сьогодні без відключень"
   else if (emergency) next = "Графік зараз не діє"
   else next = "Графіка немає"
   let chip
@@ -1221,7 +1228,7 @@ function chip(stack, ui, size) {
 }
 
 const compact = s => s.replace("Хоча за графіком немає до", "графік: немає до").replace("За графіком увімкнуть о", "увімкнуть о")
-  .replace("Позапланово. Далі:", "далі:").replace("Відключення:", "відкл.").replace("Сьогодні без відключень", "без відключень")
+  .replace("Позапланово. Далі:", "далі:").replace("Відключення:", "відкл.").replace("Сьогодні без відключень", "без відключень").replace("Сьогодні більше без відключень", "більше без відкл.")
 
 function topBlock(w, snap, ui, now, ringSize, titleSize, updated) {
   const t = T()
@@ -1302,7 +1309,7 @@ function buildWidget(snap, family) {
     const cw = contentWidth()
     for (const [label, day, dimBefore] of [
       ["Сьогодні", snap.today && snap.today.date === ymd(now) ? snap.today : null, now.getHours() * 60 + now.getMinutes()],
-      ["Завтра", snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null, null],
+      ["Завтра", tomorrowOf(snap, now), null],
     ]) {
       const r = w.addStack()
       r.centerAlignContent()
@@ -1336,7 +1343,7 @@ function buildWidget(snap, family) {
     const has = d => d && (d.ranges.length || d.status === "ScheduleApplies")
     const rows = [
       ["Сьогодні", snap.today && snap.today.date === ymd(now) ? snap.today : null, now.getHours() * 60 + now.getMinutes()],
-      ["Завтра", snap.tomorrow && snap.tomorrow.date === ymd(addDays(now, 1)) ? snap.tomorrow : null, null],
+      ["Завтра", tomorrowOf(snap, now), null],
     ]
     rows.forEach(([label, day, dimBefore], i) => {
       const r = w.addStack()

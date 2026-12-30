@@ -3,6 +3,7 @@
 package ua.svitlo.widget
 
 import java.time.Duration
+import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -62,7 +63,7 @@ object Texts {
         val today = now.toLocalDate()
         for ((label, date, day) in listOf(
             Triple("Сьогодні", today, snap?.today?.takeIf { it.date == today }),
-            Triple("Завтра", today.plusDays(1), snap?.tomorrow?.takeIf { it.date == today.plusDays(1) }),
+            Triple("Завтра", today.plusDays(1), tomorrow(snap, today)),
         )) {
             append('\n').append(label).append(' ').append(date.format(d)).append(": ")
             append(
@@ -300,6 +301,8 @@ object Texts {
         val up = ranges.firstOrNull { it.start > nowMin }
         val emergency = isEmergency(snap)
         val hasSched = ranges.isNotEmpty() || snap.today?.status == "ScheduleApplies"
+        // відключення сьогодні були, але всі вже позаду: «без відключень» звучало б, ніби їх не було зовсім
+        val hadToday = snap.today?.date == now.toLocalDate() && snap.today.ranges.isNotEmpty()
         val live = hasChannel && snap.powerOn != null
 
         val kind = when {
@@ -316,7 +319,7 @@ object Texts {
             live -> since(snap, now)
             cur != null -> "за графіком · ще ${duration((cur.end - nowMin).toLong())}"
             up != null -> "за графіком · ще ${duration((up.start - nowMin).toLong())}"
-            hasSched -> "за графіком · без відключень"
+            hasSched -> if (hadToday) "за графіком · до кінця доби" else "за графіком · без відключень"
             else -> "немає даних про світло"
         }
         val repairUntil = snap.notice?.let { untilRe.find(it)?.groupValues?.get(1) }
@@ -329,7 +332,7 @@ object Texts {
             !live && cur != null -> "Увімкнуть о ${hhmm(cur.end)}"
             !live && up != null -> "Відключення: ${span(up)}"
             !snap.tgNext.isNullOrBlank() && live -> snap.tgNext
-            hasSched -> "Сьогодні без відключень"
+            hasSched -> if (hadToday) "Сьогодні більше без відключень" else "Сьогодні без відключень"
             emergency -> "Графік зараз не діє"
             else -> "Графіка немає"
         }
@@ -386,6 +389,7 @@ object Texts {
         .replace("Відключення:", "відкл.")
         .replace("Наступне планове:", "далі:")
         .replace("Сьогодні без відключень", "без відключень")
+        .replace("Сьогодні більше без відключень", "більше без відкл.")
 
     fun weekTitle(stats: List<DayStat>): String {
         if (stats.any { it.live }) {
@@ -457,6 +461,13 @@ object Texts {
         return absRanges(snap, now).flatMap { listOf(it.start, it.end) }
             .filter { it > nowMin }.minOrNull()?.minus(nowMin)
     }
+
+    /**
+     * Графік на завтра для рядка «Завтра». «Екстрені» без проміжків — це про сьогодні й так написано вище,
+     * а сам графік на завтра просто ще не опубліковано.
+     */
+    fun tomorrow(snap: Snapshot?, today: LocalDate): DaySchedule? =
+        snap?.tomorrow?.takeIf { it.date == today.plusDays(1) && (it.ranges.isNotEmpty() || it.status != "EmergencyShutdowns") }
 
     fun statusLabel(status: String?): String? = when (status) {
         "EmergencyShutdowns" -> "екстрені відключення"

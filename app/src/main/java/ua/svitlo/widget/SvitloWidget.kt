@@ -62,6 +62,15 @@ abstract class BaseWidget(private val size: WSize) : AppWidgetProvider() {
                 Notifier.remind(ctx, intent.getIntExtra(EXTRA_PID, 0))
                 Sched.scheduleNext(ctx)
             }
+            ACTION_NEXT -> {
+                val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+                if (id != 0) {
+                    // показуємо збережене одразу; у мережу — лише якщо воно встигло застаріти
+                    Settings(ctx).setWidgetProfile(id, Widgets.nextProfile(ctx, id))
+                    Widgets.render(ctx, AppWidgetManager.getInstance(ctx), intArrayOf(id), size)
+                    if (System.currentTimeMillis() - Prefs(ctx, Settings(ctx).widgetProfile(id)).lastAttempt > 5 * 60_000) Sched.refreshNow(ctx)
+                }
+            }
             ACTION_PINNED -> {
                 val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
                 if (id != -1) {
@@ -77,6 +86,7 @@ abstract class BaseWidget(private val size: WSize) : AppWidgetProvider() {
         const val ACTION_BOUNDARY = "ua.svitlo.widget.BOUNDARY"
         const val ACTION_REMIND = "ua.svitlo.widget.REMIND"
         const val ACTION_TICK = "ua.svitlo.widget.TICK"
+        const val ACTION_NEXT = "ua.svitlo.widget.NEXT"
         const val ACTION_PINNED = "ua.svitlo.widget.PINNED"
         const val EXTRA_PID = "pid"
     }

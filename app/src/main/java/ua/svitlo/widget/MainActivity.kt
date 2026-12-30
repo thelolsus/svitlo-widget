@@ -480,7 +480,7 @@ open class MainActivity : Activity() {
         val now = ZonedDateTime.now(KYIV)
         val date = now.toLocalDate()
         findViewById<TextView>(R.id.hours_today).text = hoursText(snap.today?.takeIf { it.date == date }, now.hour * 60 + now.minute)
-        findViewById<TextView>(R.id.hours_tomorrow).text = hoursText(snap.tomorrow?.takeIf { it.date == date.plusDays(1) }, null)
+        findViewById<TextView>(R.id.hours_tomorrow).text = hoursText(Texts.tomorrow(snap, date), null)
         info.text = extraText(snap, now)
         info.visibility = if (info.text.isEmpty()) View.GONE else View.VISIBLE
     }

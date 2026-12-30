@@ -23,8 +23,8 @@ android {
         minSdk = 21
         // Google Play з 31.08.2026 приймає нові застосунки лише під Android 16
         targetSdk = 36
-        versionCode = 34
-        versionName = "10.4"
+        versionCode = 35
+        versionName = "10.5"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("boolean", "PLAY", "false")
         buildConfigField("boolean", "BRIDGE", "false")

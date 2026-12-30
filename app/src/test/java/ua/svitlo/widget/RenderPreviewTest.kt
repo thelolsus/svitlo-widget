@@ -10,6 +10,8 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -61,7 +63,7 @@ class RenderPreviewTest {
         return out
     }
 
-    private fun shot(name: String, channel: String, s: Snapshot?, group: String = "1.1", size: WSize = WSize.MEDIUM, dp: Pair<Int, Int>? = null) {
+    private fun shot(name: String, channel: String, s: Snapshot?, group: String = "1.1", size: WSize = WSize.MEDIUM, dp: Pair<Int, Int>? = null, wid: Int = 0) {
         val p = Prefs(ctx)
         p.channel = channel
         p.group = group
@@ -74,7 +76,7 @@ class RenderPreviewTest {
         val h = (hDp * d).toInt()
         val frame = FrameLayout(ctx)
         frame.setBackgroundColor(Color.rgb(40, 60, 90))
-        val v: View = Widgets.build(ctx, p.pid, size, weekH = Widgets.weekHeight(wDp, hDp), ringDp = Widgets.ringDp(wDp, hDp)).apply(ctx, frame)
+        val v: View = Widgets.build(ctx, p.pid, size, weekH = Widgets.weekHeight(wDp, hDp), ringDp = Widgets.ringDp(wDp, hDp), widgetId = wid).apply(ctx, frame)
         frame.addView(v, FrameLayout.LayoutParams(w, h).apply { setMargins(40, 40, 40, 40) })
         frame.measure(View.MeasureSpec.makeMeasureSpec(w + 80, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h + 80, View.MeasureSpec.EXACTLY))
         frame.layout(0, 0, w + 80, h + 80)
@@ -152,6 +154,88 @@ class RenderPreviewTest {
         val id = s.newProfile()
         Prefs(ctx, id).name = "Батьки"
         shot("16_medium_two_addresses", "svitlobot_x", snap(true, false))
+        val em = snap(true, true).copy(tomorrow = DaySchedule(now.toLocalDate().plusDays(1), emptyList(), "EmergencyShutdowns", "yasno"))
+        val off = snap(false, true)
+        shot("20_swap_medium", "svitlobot_x", em, wid = 5)
+        shot("20_swap_medium_off", "svitlobot_x", off, wid = 5)
+        shot("20_swap_medium_phone", "svitlobot_x", em, dp = 401 to 212, wid = 5)
+        shot("20_swap_large", "svitlobot_x", em, size = WSize.LARGE, dp = 348 to 390, wid = 5)
+        shot("20_swap_small", "svitlobot_x", em, size = WSize.SMALL, wid = 5)
+        shot("20_swap_small_phone", "svitlobot_x", off, size = WSize.SMALL, dp = 156 to 77, wid = 5)
+    }
+
+    /** Дуги кільця суцільні за будь-якого графіка. У 10.4 відрізок 06:30–15:30 малювався порожніми контурами. */
+    @Test
+    fun ringArcsAreSolid() {
+        val date = LocalDate.of(2026, 12, 30)
+        val bad = sortedSetOf<String>()
+        fun check(ranges: List<Range>, nowMin: Int) {
+            val now = date.atStartOfDay(KYIV).plusMinutes(nowMin.toLong())
+            val day = DaySchedule(date, ranges, "ScheduleApplies", "yasno")
+            val s = Snapshot(true, null, null, day, null, null, now, emptyList())
+            val bmp = Widgets.ring(s, null, now, Theme.DARK, "", false)
+            for (run in Widgets.runs(day, nowMin)) {
+                if (run.to - run.from < 20) continue
+                var m = run.from + 8
+                while (m <= run.to - 8) {
+                    // поруч із рискою «зараз» не міряємо
+                    if (Math.abs(m - nowMin) > 20) for (r in listOf(148.0, 153.0, 159.0, 165.0, 170.0)) {
+                        val a = Math.toRadians(-90 + m / 4.0)
+                        val px = bmp.getPixel((180 + r * Math.cos(a)).toInt(), (180 + r * Math.sin(a)).toInt())
+                        if (Color.alpha(px) < 0x50) bad += "${Texts.hhmm(run.from)}–${Texts.hhmm(run.to)}"
+                    }
+                    m += 6
+                }
+            }
+            bmp.recycle()
+        }
+        val real = listOf(Range(0, 120), Range(390, 930), Range(1050, 1440)) // графік зі скриншота
+        val at = date.atStartOfDay(KYIV).plusMinutes(1351)
+        shot("21_ring_solid", "svitlobot_x", snap(false, true).copy(today = DaySchedule(LocalDate.now(KYIV), real, "ScheduleApplies", "yasno")), dp = 401 to 212)
+        val pic = Widgets.ring(Snapshot(true, null, null, DaySchedule(date, real, "ScheduleApplies", "yasno"), null, null, at, emptyList()), null, at, Theme.DARK, "", false)
+        File("build/preview/21_ring.png").outputStream().use { pic.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        check(real, 1351)
+        for (n in 0 until 1440 step 9) check(real, n)
+        for (from in 0 until 1440 step 30) for (to in from + 30..1440 step 30) check(listOf(Range(from, to)), 1351)
+        assertTrue("порожні дуги (${bad.size}): ${bad.take(40)}", bad.isEmpty())
+    }
+
+    /** Тап по назві адреси перемикає лише свій віджет, по колу й лише між налаштованими адресами. */
+    @Test
+    fun tapOnNameShowsNextAddress() {
+        val s = Settings(ctx)
+        val sh = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(ctx))
+        for ((cls, layout, tap) in listOf(
+            Triple(SvitloWidget::class.java, R.layout.widget, R.id.status),
+            Triple(SvitloWidgetLarge::class.java, R.layout.widget_large, R.id.swap),
+            Triple(SvitloWidgetSmall::class.java, R.layout.widget_small, R.id.place),
+        )) {
+            s.profiles = listOf(0, 1, 2, 3)
+            for (i in 0..3) Prefs(ctx, i).apply {
+                name = "Адреса $i"; group = if (i == 2) "" else "1.1"; channel = ""; snapshot = snap(true, false)
+                lastAttempt = System.currentTimeMillis()
+            }
+            s.profiles = listOf(0)
+            val a = sh.createWidget(cls, layout)
+            val b = sh.createWidget(cls, layout)
+            Widgets.renderAll(ctx)
+            assertEquals(View.GONE, sh.getViewFor(a).findViewById<View>(R.id.swap).visibility) // адреса одна — кнопки немає
+            s.profiles = listOf(0, 1, 2, 3)
+            Widgets.renderAll(ctx)
+            assertEquals(View.VISIBLE, sh.getViewFor(a).findViewById<View>(R.id.swap).visibility)
+            val seen = (1..3).map {
+                sh.getViewFor(a).findViewById<View>(tap).performClick()
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                s.widgetProfile(a)
+            }
+            assertEquals(listOf(1, 3, 0), seen) // друга не налаштована — пропускаємо
+            assertEquals(0, s.widgetProfile(b))
+            sh.getViewFor(b).findViewById<View>(tap).performClick()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            assertEquals(listOf(0, 1), listOf(s.widgetProfile(a), s.widgetProfile(b)))
+            val shown = sh.getViewFor(b).findViewById<android.widget.TextView>(if (tap == R.id.place) R.id.since else R.id.status).text.toString()
+            assertTrue(shown, shown.contains("Адреса 1"))
+        }
     }
 
     @Test

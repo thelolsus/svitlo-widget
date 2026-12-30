@@ -72,17 +72,37 @@ object Widgets {
 
     fun render(ctx: Context, mgr: AppWidgetManager, ids: IntArray, size: WSize, refreshing: Boolean = false) {
         val s = Settings(ctx)
+        // кнопка зміни адреси знає свій віджет, тож за кількох адрес кожен віджет малюємо окремо
+        val swap = swapList(ctx).size > 1
         ids.groupBy {
             Triple(
-                s.widgetProfile(it),
+                s.widgetProfile(it) to if (swap) it else 0,
                 if (size == WSize.LARGE) weekHeight(ctx, mgr, it) else WEEK_H,
                 if (size == WSize.MEDIUM) ringDp(mgr, it) else RING_DP,
             )
         }.forEach { (key, wids) ->
-            val rv = build(ctx, key.first, size, refreshing, key.second, key.third)
+            val rv = build(ctx, key.first.first, size, refreshing, key.second, key.third, key.first.second)
             for (id in wids) mgr.updateAppWidget(id, rv)
         }
     }
+
+    /** Адреси, між якими перемикає віджет: лише налаштовані. */
+    private fun swapList(ctx: Context) = Prefs.all(ctx).filter { it.configured }.map { it.pid }
+
+    /** Наступна адреса по колу для цього віджета. */
+    fun nextProfile(ctx: Context, widgetId: Int): Int {
+        val now = Settings(ctx).widgetProfile(widgetId)
+        val all = swapList(ctx)
+        return if (all.isEmpty()) now else all[(all.indexOf(now) + 1) % all.size]
+    }
+
+    /** Тап по назві адреси — показати наступну просто у віджеті. */
+    private fun swapIntent(ctx: Context, widgetId: Int, size: WSize): PendingIntent = PendingIntent.getBroadcast(
+        ctx, widgetId,
+        Intent(ctx, providers.first { it.second == size }.first).setAction(BaseWidget.ACTION_NEXT)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** Висота картинки статистики за замовчуванням (ширина — 900). */
     const val WEEK_H = 250
@@ -168,8 +188,8 @@ object Widgets {
     /** «1:25» або «25 хв». */
     fun timerText(min: Int) = if (min >= 60) "${min / 60}:%02d".format(min % 60) else "$min хв"
 
-    /** Готові RemoteViews — і для віджета, і для прев'ю в застосунку. */
-    fun build(ctx: Context, pid: Int, size: WSize = WSize.MEDIUM, refreshing: Boolean = false, weekH: Int = WEEK_H, ringDp: Int = RING_DP): RemoteViews {
+    /** Готові RemoteViews — і для віджета, і для прев'ю в застосунку. widgetId ≠ 0 — із кнопкою зміни адреси. */
+    fun build(ctx: Context, pid: Int, size: WSize = WSize.MEDIUM, refreshing: Boolean = false, weekH: Int = WEEK_H, ringDp: Int = RING_DP, widgetId: Int = 0): RemoteViews {
         val s = Settings(ctx)
         val t = Theme.of(s)
         val cfg = Prefs(ctx, pid)
@@ -211,6 +231,7 @@ object Widgets {
         if (size != WSize.SMALL) tint(rv, R.id.settings, t.muted)
 
         if (!cfg.configured) {
+            rv.setViewVisibility(R.id.swap, View.GONE)
             rv.setImageViewResource(R.id.bg, bgOf(Kind.UNKNOWN, false, s))
             rv.setImageViewBitmap(R.id.ring, ring(null, null, now, t, "", s.centerTimer))
             rv.setTextViewText(R.id.status, "Вибери адресу")
@@ -238,6 +259,13 @@ object Widgets {
         rv.setImageViewBitmap(R.id.ring, ring(snap, ui, now, t, cfg.group, s.centerTimer))
         rv.setTextViewText(R.id.status, if (multi && size != WSize.SMALL) "${ui.title} · ${cfg.name}" else ui.title)
         rv.setOnClickPendingIntent(R.id.root, refreshPi)
+        rv.setViewVisibility(R.id.swap, if (widgetId != 0) View.VISIBLE else View.GONE)
+        if (widgetId != 0) {
+            tint(rv, R.id.swap, t.muted)
+            val pi = swapIntent(ctx, widgetId, size)
+            // у малому віджеті назва внизу дрібна — тиснеться вся нижня половина тексту
+            for (id in if (size == WSize.SMALL) listOf(R.id.timer, R.id.place) else listOf(R.id.status, R.id.swap)) rv.setOnClickPendingIntent(id, pi)
+        }
 
         if (size == WSize.SMALL) {
             // таймер уже в колі — тут кажемо, що далі, а не повторюємо ті самі цифри
@@ -302,7 +330,7 @@ object Widgets {
             var anyBar = false
             for ((label, barId, noneId, day, mark) in listOf(
                 Row(R.id.today_label, R.id.today_bar, R.id.today_none, snap?.today?.takeIf { it.date == today }, nowMin),
-                Row(R.id.tomorrow_label, R.id.tomorrow_bar, R.id.tomorrow_none, snap?.tomorrow?.takeIf { it.date == today.plusDays(1) }, null),
+                Row(R.id.tomorrow_label, R.id.tomorrow_bar, R.id.tomorrow_none, Texts.tomorrow(snap, today), null),
             )) {
                 rv.setTextColor(label, t.muted)
                 rv.setTextColor(noneId, t.faint)
@@ -412,9 +440,15 @@ object Widgets {
         val nowMin = now.hour * 60 + now.minute
         val kind = ui?.kind ?: Kind.UNKNOWN
 
-        // дуга — контур із заокругленими кутами: обводимо звужений сектор пензлем із круглим з'єднанням
+        // дуга — один контур із заокругленими кутами, лише заливка. Заливку з обводкою разом (FILL_AND_STROKE) тут не можна:
+        // за деяких кутів Skia плутає напрям контуру, і замість дуги лишаються порожні лінії (06:30–15:30 у 10.4)
         val rs = runs(day, nowMin)
-        val seg = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND }
+        val seg = Paint(Paint.ANTI_ALIAS_FLAG)
+        val outer = r + stroke / 2
+        val inside = r - stroke / 2
+        fun box(q: Float) = RectF(cx - q, cx - q, cx + q, cx + q)
+        fun px(q: Float, deg: Float) = cx + q * cos(Math.toRadians(deg.toDouble())).toFloat()
+        fun py(q: Float, deg: Float) = cx + q * sin(Math.toRadians(deg.toDouble())).toFloat()
         for (run in rs) {
             seg.color = runColor(run, t)
             if (rs.size == 1) {
@@ -425,20 +459,25 @@ object Widgets {
             }
             val sweep = (run.to - run.from) / 4f - 1.6f
             if (sweep <= 0.4f) continue
-            val rad = minOf(6f, Math.toRadians(sweep.toDouble()).toFloat() * r / 3)
-            val inset = Math.toDegrees((rad / r).toDouble()).toFloat()
-            val start = -90f + run.from / 4f + 0.8f + inset
-            val len = sweep - 2 * inset
-            val ro = r + stroke / 2 - rad
-            val ri = r - stroke / 2 + rad
-            val path = Path().apply {
-                arcTo(RectF(cx - ro, cx - ro, cx + ro, cx + ro), start, len, true)
-                arcTo(RectF(cx - ri, cx - ri, cx + ri, cx + ri), start + len, -len, false)
-                close()
-            }
-            seg.style = Paint.Style.FILL_AND_STROKE
-            seg.strokeWidth = rad * 2
-            c.drawPath(path, seg)
+            val a = -90f + run.from / 4f + 0.8f
+            val z = a + sweep
+            val rad = minOf(8f, Math.toRadians(sweep.toDouble()).toFloat() * inside / 3)
+            val dOut = Math.toDegrees((rad / outer).toDouble()).toFloat()
+            val dIn = Math.toDegrees((rad / inside).toDouble()).toFloat()
+            c.drawPath(
+                Path().apply {
+                    moveTo(px(outer - rad, a), py(outer - rad, a))
+                    quadTo(px(outer, a), py(outer, a), px(outer, a + dOut), py(outer, a + dOut))
+                    arcTo(box(outer), a + dOut, sweep - 2 * dOut, false)
+                    quadTo(px(outer, z), py(outer, z), px(outer - rad, z), py(outer - rad, z))
+                    lineTo(px(inside + rad, z), py(inside + rad, z))
+                    quadTo(px(inside, z), py(inside, z), px(inside, z - dIn), py(inside, z - dIn))
+                    arcTo(box(inside), z - dIn, -(sweep - 2 * dIn), false)
+                    quadTo(px(inside, a), py(inside, a), px(inside + rad, a), py(inside + rad, a))
+                    close()
+                },
+                seg,
+            )
         }
 
         val acc = when (kind) {
@@ -539,7 +578,7 @@ object Widgets {
         val today = now.toLocalDate()
         val rows = listOf(
             "Сьогодні" to snap?.today?.takeIf { it.date == today },
-            "Завтра" to snap?.tomorrow?.takeIf { it.date == today.plusDays(1) },
+            "Завтра" to Texts.tomorrow(snap, today),
         )
         val h = rows.size * (rowH + gap) + tickH
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

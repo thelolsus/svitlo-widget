@@ -497,7 +497,10 @@ class WinterTest {
         val root = lay(act)
         val btn = act.findViewById<View>(R.id.stats_m)
         val sv = root.getChildAt(0) as ScrollView
-        sv.scrollTo(0, 300)
+        // у перехідній збірці вгорі ще картка «Світло переїжджає», тож місце кнопки рахуємо, а не вгадуємо
+        val r = android.graphics.Rect(0, 0, btn.width, btn.height)
+        sv.offsetDescendantRectToMyCoords(btn, r)
+        sv.scrollTo(0, r.top - h / 2)
         val at = IntArray(2)
         val base = IntArray(2)
         btn.getLocationInWindow(at)

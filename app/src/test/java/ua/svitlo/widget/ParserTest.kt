@@ -836,6 +836,34 @@ class ParserTest {
     }
 
     @Test
+    fun outagesAlreadyOverToday() {
+        val now = ZonedDateTime.of(2026, 12, 30, 22, 43, 0, 0, KYIV)
+        fun ui(r: List<Range>, live: Boolean) = Texts.state(
+            Snapshot(if (live) true else null, null, null, DaySchedule(now.toLocalDate(), r, "ScheduleApplies", "yasno"), null, null, now, emptyList()), now, live,
+        )
+        val over = listOf(Range(150, 750), Range(840, 1320))
+        assertEquals("Сьогодні більше без відключень", ui(over, true).next)
+        assertEquals("більше без відкл.", Texts.smallNext(ui(over, true)))
+        assertEquals("за графіком · до кінця доби", ui(over, false).sub)
+        assertEquals("Сьогодні без відключень", ui(emptyList(), true).next)
+        assertEquals("за графіком · без відключень", ui(emptyList(), false).sub)
+    }
+
+    @Test
+    fun tomorrowEmergencyMeansNotPublished() {
+        val today = java.time.LocalDate.of(2026, 12, 30)
+        fun snap(d: java.time.LocalDate, r: List<Range>, st: String) =
+            Snapshot(true, null, null, null, DaySchedule(d, r, st, "yasno"), null, null, emptyList())
+        // скарга користувача: у рядку «Завтра» було «екстрені відключення»
+        assertNull(Texts.tomorrow(snap(today.plusDays(1), emptyList(), "EmergencyShutdowns"), today))
+        assertEquals("графік ще не опубліковано", Texts.offHours(Texts.tomorrow(snap(today.plusDays(1), emptyList(), "EmergencyShutdowns"), today)))
+        assertEquals("очікуємо графік", Texts.offHours(Texts.tomorrow(snap(today.plusDays(1), emptyList(), "WaitingForSchedule"), today)))
+        // якщо години вже є — показуємо їх, хоч би який був статус
+        assertEquals("03:00–06:30", Texts.offHours(Texts.tomorrow(snap(today.plusDays(1), listOf(Range(180, 390)), "EmergencyShutdowns"), today)))
+        assertNull(Texts.tomorrow(snap(today, listOf(Range(180, 390)), "ScheduleApplies"), today)) // вчорашній знімок
+    }
+
+    @Test
     fun smallWidgetTextsAreShort() {
         fun ui(next: String, off: Boolean = false) = UiState(Kind.ON, true, "Світло є", "", next, false, "", off)
         assertEquals("відкл. о 07:30", Texts.smallNext(ui("Відключення: 07:30–15:30")))
