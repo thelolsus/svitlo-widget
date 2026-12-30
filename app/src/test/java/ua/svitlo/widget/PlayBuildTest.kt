@@ -60,7 +60,28 @@ class PlayBuildTest {
         assertEquals("Google Play приймає нові застосунки лише під Android 16", 36, ctx.applicationInfo.targetSdkVersion)
         val perms = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
         assertEquals(!play, "android.permission.REQUEST_INSTALL_PACKAGES" in perms)
+        assertEquals(!play, "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" in perms)
         assertTrue(perms.none { it.endsWith(".AD_ID") })
+    }
+
+    /** Перемикач «Дозволити використання у фоновому режимі» ввімкнено, а батарея все одно «Оптимізовано». */
+    @Test
+    fun batteryButtonLeadsToTheRightPlace() {
+        val a = settings()
+        val screen = texts(a.findViewById(android.R.id.content))
+        assertTrue(screen, screen.contains("Робота у фоні без обмежень") && screen.contains("Потрібно «Не обмежено»"))
+        while (shadowOf(a).nextStartedActivity != null) Unit
+        Perms.list(a, Settings(a)).first { it.title.startsWith("Робота у фоні") }.fix(a)
+        if (play) {
+            assertNull(shadowOf(a).nextStartedActivity)
+            val dlg = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(shadowOf(dlg).message.contains("Натисни на сам напис"))
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+        val i = shadowOf(a).nextStartedActivity
+        assertEquals(if (play) "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL" else "android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", i.action)
+        assertEquals("package:" + a.packageName, i.dataString)
     }
 
     @Test

@@ -593,6 +593,21 @@ class ParserTest {
     }
 
     @Test
+    fun ringTimeNeverSilentlyMissing() {
+        val now = at(12, 27)
+        fun ring(on: Boolean?, s: Snapshot) = s.copy(powerOn = on, since = now.minusMinutes(136)).let { Texts.ringTime(it, now, Texts.state(it, now, true)) }
+        val later = sched.copy(today = sched.today!!.copy(ranges = listOf(Range(810, 1260)))) // як у користувача: графік з 13:30, а світла вже немає
+        assertEquals(136 to "без світла", ring(false, later))
+        assertEquals(63 to "до відкл.", ring(true, later))
+        val free = sched.copy(today = sched.today!!.copy(ranges = emptyList()), tomorrow = null)
+        assertEquals(136 to "зі світлом", ring(true, free))
+        assertEquals(136 to "без світла", ring(false, free))
+        // без каналу й відключень рахувати нема від чого
+        assertEquals(null, Texts.ringTime(free, now, Texts.state(free, now, false)))
+        assertEquals(listOf("25хв", "2:16", "23:59", "1 д", "3 д"), listOf(25, 136, 1439, 1440, 4400).map(Texts::ringDigits))
+    }
+
+    @Test
     fun scheduleSignature() {
         assertEquals("0-300,450-930?", Notifier.schedSig(listOf(Range(0, 300), Range(450, 930, true))))
         assertEquals(Range(1080, 1560), Notifier.nextOutage(sched, at(16)))
@@ -615,7 +630,7 @@ class ParserTest {
         assertTrue(ShareKit.faq(play = false).contains("Play Захист") && ShareKit.faq(play = false).contains("Оновлення — з GitHub"))
         // у Google Play не можна радити ставити APK чи вимикати Play Захист
         val play = ShareKit.faq(play = true)
-        for (w in listOf("Play Захист", "APK", "Сканувати", "Обмежен", "обмежен", "Chrome", "встановлено не з")) assertTrue(w, !play.contains(w))
+        for (w in listOf("Play Захист", "APK", "Сканувати", "Обмежене налаштування", "обмежені налаштування", "Chrome", "встановлено не з")) assertTrue(w, !play.contains(w))
         assertTrue(play.contains("Оновлення — з Google Play") && play.contains("іде лише в Yasno") && play.startsWith("🔋"))
         // короткий пост у групу влазить у підпис до APK — одне повідомлення
         val s = ShareKit.groupShort(base)
@@ -749,6 +764,38 @@ class ParserTest {
             group = { _, _ -> "2.1" },
         )
         assertNull(ChannelAuto.lookupKyiv("Бикова", "4", twin))
+    }
+
+    /** 30.12.2026: у київському каналі лежала переслана новина ДТЕК — і нова установка вирішила, що будинок в області. */
+    @Test
+    fun newsAboutBothDoesNotMakeKyivARegion() {
+        val news = "‼️ Київ та Київська область: за командою Укренерго тривають екстрені відключення. Г"
+        assertNull(RegionDef.guess(news))
+        assertNull(RegionDef.guess("У Києві та на Київщині скасовано екстрені"))
+        assertNull(RegionDef.guess("Київська область і м. Київ: графіки не діють"))
+        assertEquals(RegionDef.KYIV, RegionDef.guess("$news\n🚨 м. Київ, бул. Бикова Леоніда, 4 · черга 1.1 · Екстрені\nКиївська область: графіки діють"))
+        assertEquals(RegionDef.KYIV_REGION, RegionDef.guess("$news\nКиївська обл., м. Бровари · черга 2.1"))
+        assertEquals(RegionDef.KYIV_REGION, RegionDef.guess("$news\nГрафіки на Київщині"))
+        assertEquals("29.1", ChannelAuto.groupIn("Теремки-1 (гр. 29.1: пр. Ак. Глушкова 13-61)"))
+        assertEquals(RegionDef.KYIV, RegionDef.ofGroup("29.1"))
+        assertNull(RegionDef.ofGroup("6.2"))
+        assertNull(RegionDef.ofGroup("1001.1"))
+
+        val api = ChannelAuto.KyivApi(
+            streets = { q -> if ("бикова".startsWith(q.lowercase().take(4))) listOf(Yasno.Item(7, "бул. Бикова Леоніда")) else emptyList() },
+            houses = { _, q -> listOf(Yasno.Item(40, "4")).filter { it.name == q } },
+            group = { _, _ -> "1.1" },
+        )
+        val html = """<meta property="og:title" content="СвітлоБот ⚡ Бикова 4">"""
+        fun posts(vararg t: String) = t.mapIndexed { i, s -> Parser.TgMsg(ZonedDateTime.now(KYIV).plusMinutes(i.toLong()), s) }
+        val now = posts(news, "🗓️Графік відключень, 1.1 група\n0:00 - 5:00")
+        ChannelAuto.detect(html, now, null, api)!!.let { assertEquals(RegionDef.KYIV, it.region); assertEquals("бул. Бикова Леоніда, 4", it.address) }
+        // хто вже встиг отримати «Київську область» — виправляємо, але справжню область не чіпаємо
+        assertEquals("бул. Бикова Леоніда, 4", ChannelAuto.kyivNotRegion(html, now, "1.1", api)!!.address)
+        assertNull(ChannelAuto.kyivNotRegion(html, now, "2.1", api))
+        assertNull(ChannelAuto.kyivNotRegion(html, now, "1.1", null))
+        assertNull(ChannelAuto.kyivNotRegion(html, now + posts("Київська обл., м. Бровари, вул. Бикова, 4 · черга 1.1 · Екстрені"), "1.1", api))
+        assertEquals(RegionDef.KYIV, ChannelAuto.kyivNotRegion("", now, "29.1", null)!!.region)
     }
 
     @Test

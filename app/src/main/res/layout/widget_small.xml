@@ -44,7 +44,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="22dp"
                 android:autoSizeMaxTextSize="17sp"
-                android:autoSizeMinTextSize="11sp"
+                android:autoSizeMinTextSize="8sp"
                 android:autoSizeTextType="uniform"
                 android:textSize="14sp"
                 android:fontFamily="sans-serif-medium"

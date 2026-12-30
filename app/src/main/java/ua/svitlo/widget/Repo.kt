@@ -362,9 +362,11 @@ object Repo {
         var group = cfg.group
 
         var msgs: List<Parser.TgMsg>? = null
+        var page = ""
         if (channel.isNotBlank()) {
             try {
                 val html = Net.get("https://t.me/s/$channel")
+                page = html
                 msgs = Parser.parseTelegram(html)
                 Parser.channelTitle(html)?.let { if (it != cfg.channelTitle) cfg.channelTitle = it }
                 if (msgs.isEmpty()) errors += "TG: постів не знайдено (канал публічний?)"
@@ -380,9 +382,18 @@ object Repo {
             if (group.isBlank()) Parser.tgGroup(msgs)?.let { cfg.group = it; group = it }
             val was = cfg.regionDef
             if (was == null || was == RegionDef.OTHER) {
-                val g = RegionDef.guess(msgs.joinToString("\n") { it.text })
+                val g = RegionDef.guess(msgs.joinToString("\n") { it.text }) ?: RegionDef.ofGroup(group).takeIf { was == null }
                 // «Інша область» вибрана самим користувачем — міняємо лише на точну назву обленерго
                 if (g != null && (was == null || g == RegionDef.CHERNIHIV)) cfg.setRegion(g)
+            } else if (was == RegionDef.KYIV_REGION && cfg.address.isBlank() && group.isNotBlank()) {
+                // пошук адреси в Yasno — кілька запитів, тож не частіше разу на добу
+                val today = now.toLocalDate().toString()
+                val api = ChannelAuto.KyivApi.live.takeIf { cfg.mark("region") != today }
+                if (api != null) cfg.setMark("region", today)
+                runCatching { ChannelAuto.kyivNotRegion(page, msgs, group, api) }.getOrNull()?.let { f ->
+                    cfg.setRegion(RegionDef.KYIV)
+                    f.address?.let { cfg.address = it }
+                }
             }
         }
 

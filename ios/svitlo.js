@@ -8,7 +8,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 20
+const VERSION = 21
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -28,7 +28,22 @@ const regionByKey = k => REGIONS.find(r => r.key === k) || null
 // чий графік у файлі outage-data-ua: там є не лише ДТЕК
 const dtekLabel = reg => (reg && reg.label) || "ДТЕК"
 
-function guessRegion(text) {
+// «Київ та Київська область: екстрені…», «у Києві та на Київщині» — новина для всіх: чий це будинок, не каже
+const KC = "(?:м(?:\\.|істо|іст[аі])\\s*)?Ки(?:їв|єв[аіу]|євом)(?!\\p{L})", KR = "(?:Київськ\\p{L}+\\s+обл\\p{L}*\\.?|Київщин\\p{L}*)"
+const KA = "\\s*(?:,|/|\\+|&|та|і|й)\\s*(?:(?:на|в|у)\\s+)?"
+const BOTH = new RegExp(`${KC}${KA}${KR}|${KR}${KA}${KC}`, "gu")
+/** Область, прямо названа в підписі СвітлоБота: «м. Київ, бул. Бикова, 4 · черга 1.1», «ДТЕК повідомляє · Київ». */
+function regionOfAddress(text) {
+  const m = [...text.replace(BOTH, " ").matchAll(/(?:(м\. Київ|Київська обл)[^\n·]{0,120}·\s*черга)|(?:повідомляє\s*·\s*(Київ(?!\p{L})|Київськ))/gu)].pop()
+  return m ? ((m[1] || m[2]).includes("Київськ") ? "kyiv-region" : "kyiv") : null
+}
+/** Черги від 7 до 60 є лише в Києві: в областях їх 6, у ЦЕК Дніпра — від 1001. */
+const regionOfGroup = g => { const n = parseInt(g); return n >= 7 && n <= 99 ? "kyiv" : null }
+
+function guessRegion(posts) {
+  const own = regionOfAddress(posts)
+  if (own) return own
+  const text = posts.replace(BOTH, " ")
   if (text.includes("Чернігівобленерго")) return "chernihiv" // «Графік відключень світла від Чернігівобленерго на сьогодні»
   if (/Київська\s+обл/.test(text)) return "kyiv-region"
   if (text.includes("м. Київ")) return "kyiv"
@@ -636,9 +651,17 @@ async function refresh() {
       if (t) cfg.channelTitle = t
       if (!cfg.group) { const g = tgGroup(msgs); if (g) cfg.group = g }
       if (!cfg.regionKey || cfg.regionKey === "other") {
-        const r = regionByKey(guessRegion(msgs.map(m => m.text).join("\n")))
+        const r = regionByKey(guessRegion(msgs.map(m => m.text).join("\n")) || (!cfg.regionKey && regionOfGroup(cfg.group)))
         // «Інша область» вибрана самим користувачем — міняємо лише на точну назву обленерго
         if (r && (!cfg.regionKey || r.key === "chernihiv")) { cfg.regionKey = r.key; if (r.yasno) { cfg.region = r.yasno; cfg.dso = r.dso } }
+      } else if (cfg.regionKey === "kyiv-region" && !cfg.address && cfg.group) {
+        // пошук адреси в Yasno — кілька запитів, тож не частіше разу на добу
+        const lookup = cfg.regionCheck !== ymd(now)
+        if (lookup) cfg.regionCheck = ymd(now)
+        try {
+          const f = await CA.kyivNotRegion(html, msgs, cfg.group, lookup)
+          if (f) { const r = regionByKey("kyiv"); cfg.regionKey = r.key; cfg.region = r.yasno; cfg.dso = r.dso; if (f.address) cfg.address = f.address }
+        } catch (e) {}
       }
       saveCfg()
       events = mergeEvents(events, powerEvents(msgs), now.getTime())
@@ -957,9 +980,11 @@ function uiState(snap, now) {
   let countdown = null
   if (kind === "off" && hcur) countdown = { m: hcur.e - nowMin, label: "до світла" }
   else if (kind === "on" && !hcur) { const u = hard.find(r => r.s > nowMin); if (u) countdown = { m: u.s - nowMin, label: "до відкл." } }
+  // у колі: коли до зміни рахувати нема до чого (світла немає поза графіком, екстрені) — скільки вже триває
+  const ringTime = countdown || (live && snap.since ? { m: Math.max(0, Math.floor((now - new Date(snap.since)) / 60000)), label: kind === "on" ? "зі світлом" : "без світла" } : null)
   // факт розходиться з графіком — підсвічуємо жовтим
   const offSchedule = live && !emergency && ((kind === "on" && cur && !cur.p) || (kind === "off" && !cur))
-  return { kind, live, title, sub, next, emergency, chip, countdown, offSchedule, minsToBoundary: boundary == null ? null : boundary - nowMin }
+  return { kind, live, title, sub, next, emergency, chip, countdown, ringTime, offSchedule, minsToBoundary: boundary == null ? null : boundary - nowMin }
 }
 
 // ---------------------------------------------------------------- малювання
@@ -1047,14 +1072,14 @@ function ringImage(snap, ui, now, size) {
     const p = pt(tr, h * 15)
     dc.drawTextInRect(lab, new Rect(p.x - size * 0.08, p.y - size * 0.045, size * 0.16, size * 0.09))
   }
-  if (app.look.timer && ui.countdown) {
-    const m = ui.countdown.m
-    dc.setFont(Font.boldSystemFont(size * (m >= 600 ? 0.17 : 0.2)))
+  if (app.look.timer && ui.ringTime) {
+    const m = ui.ringTime.m
+    dc.setFont(Font.boldSystemFont(size * (m >= 600 && m < 1440 ? 0.17 : 0.2)))
     dc.setTextColor(new Color(t.text))
-    dc.drawTextInRect(m >= 60 ? `${Math.floor(m / 60)}:${pad2(m % 60)}` : `${m}хв`, new Rect(0, c - size * 0.17, size, size * 0.26))
+    dc.drawTextInRect(m >= 1440 ? `${Math.floor(m / 1440)} д` : m >= 60 ? `${Math.floor(m / 60)}:${pad2(m % 60)}` : `${m}хв`, new Rect(0, c - size * 0.17, size, size * 0.26))
     dc.setFont(Font.boldSystemFont(size * 0.07))
     dc.setTextColor(ui.offSchedule ? new Color(t.amber) : acc)
-    dc.drawTextInRect(ui.countdown.label, new Rect(0, c + size * 0.09, size, size * 0.1))
+    dc.drawTextInRect(ui.ringTime.label, new Rect(0, c + size * 0.09, size, size * 0.1))
   } else {
     dc.setFont(Font.systemFont(size * 0.24))
     const emoji = ui.kind === "on" ? "💡" : ui.kind === "off" ? "🕯️" : "⚡"
@@ -1579,7 +1604,7 @@ const HS = (() => {
 // Для Києва адресу шукаємо в Yasno — тоді і назва вулиці, і група точні.
 const CA = (() => {
   const GROUP_RES = [
-    /(?:черга|черги|група|групи)(?:\s+відключень)?\s*[№#:]?\s*(\d{1,2})[.,](\d)(?!\d)/iu,
+    /(?:черга|черги|група|групи|(?:^|[^\p{L}])гр\.)(?:\s+відключень)?\s*[№#:]?\s*(\d{1,2})[.,](\d)(?!\d)/iu,
     /(?:^|[^\d])(\d{1,2})[.,](\d)\s*(?:черга|група)/iu,
   ]
   const groupIn = s => { for (const re of GROUP_RES) { const m = re.exec(s); if (m) return `${m[1]}.${m[2]}` } return null }
@@ -1618,16 +1643,28 @@ const CA = (() => {
   }
   async function detect(html, msgs, regionKey) {
     const h = hint(channelTitle(html), description(html))
-    const reg = regionKey || h.region || guessRegion(msgs.map(m => m.text).join("\n"))
+    const posts = msgs.map(m => m.text).join("\n")
+    const known = regionKey || h.region || regionOfAddress(posts)
+    const reg = known || guessRegion(posts)
     let group = h.group, address = null, yasno = false
-    if (h.street && h.house && (!reg || reg === "kyiv")) {
-      try { const r = await lookupKyiv(h.street, h.house); if (r) { address = r.address; group = r.group; yasno = true } } catch (e) {}
+    if (h.street && h.house && (!reg || reg === "kyiv" || (!known && reg === "kyiv-region"))) {
+      // область лише з новин каналу — ще не доказ: віримо Києву, якщо збіглася й група
+      try { const r = await lookupKyiv(h.street, h.house); if (r && (reg !== "kyiv-region" || r.group === tgGroup(msgs))) { address = r.address; group = r.group; yasno = true } } catch (e) {}
     }
     if (!group) group = tgGroup(msgs)
     if (!group && !address) return null
-    return { group: group && group.replace(",", "."), address, region: yasno ? "kyiv" : reg, yasno }
+    return { group: group && group.replace(",", "."), address, region: yasno ? "kyiv" : reg || regionOfGroup(group), yasno }
   }
-  return { hint, detect, groupIn }
+  /** До версії 21 новина «Київ та Київська область: екстрені…» робила київський будинок обласним, і графік був чужий. */
+  async function kyivNotRegion(html, msgs, group, lookup) {
+    const posts = msgs.map(m => m.text).join("\n")
+    const own = regionOfAddress(posts)
+    if (own === "kyiv" || regionOfGroup(group)) return { address: null }
+    if (!lookup || own || guessRegion(posts) === "kyiv-region") return null
+    const f = await detect(html, msgs, null)
+    return f && f.yasno && f.group === group ? f : null
+  }
+  return { hint, detect, groupIn, kyivNotRegion }
 })()
 
 /** Після збереження каналу: адреса й група з каналу. Порожній профіль — одразу, інакше питаємо. */
@@ -1796,7 +1833,7 @@ async function lookMenu() {
   while (true) {
     const i = await choose("Вигляд віджета", [
       app.look.light ? "☀ Світла тема → темна" : "🌙 Темна тема → світла",
-      `${app.look.timer ? "✓" : "✗"} Таймер до зміни в центрі кола`,
+      `${app.look.timer ? "✓" : "✗"} Таймер у центрі кола`,
     ])
     if (i == null) return
     if (i === 0) app.look.light = !app.look.light

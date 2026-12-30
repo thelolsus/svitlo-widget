@@ -107,18 +107,18 @@ open class MainActivity : Activity() {
             if (name == c.channel) {
                 // той самий канал — стан не скидаємо, але перевіряємо знову (чи існує, група з постів)
                 channel.setText(name)
-                val before = c.address to c.group
+                val before = Triple(c.address, c.group, c.regionDef)
                 refresh()
-                if (name.isNotBlank()) autoFromChannel(c, before.first, before.second)
+                if (name.isNotBlank()) autoFromChannel(c, before)
                 return@setOnClickListener
             }
             c.channel = name
             channel.setText(c.channel)
             c.snapshot = c.snapshot?.copy(powerOn = null, since = null, tgNext = null, notice = null, volt = null, voltDay = null)
             c.setMark("power", null) // новий канал — без сповіщення про його останню подію
-            val before = c.address to c.group // refresh() може сам підставити групу з постів — порівнюємо з тим, що було
+            val before = Triple(c.address, c.group, c.regionDef) // refresh() може сам підставити групу й область з постів — порівнюємо з тим, що було
             refresh()
-            if (c.channel.isNotBlank()) autoFromChannel(c, before.first, before.second)
+            if (c.channel.isNotBlank()) autoFromChannel(c, before)
         }
         findViewById<Button>(R.id.find_channel).setOnClickListener { open("https://svitlobot.in.ua/map") }
         val openSettings = View.OnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -576,7 +576,8 @@ open class MainActivity : Activity() {
      * Після збереження каналу: адреса й група з назви/опису каналу (Київ — точно через Yasno).
      * Порожній профіль заповнюємо одразу; якщо там вже щось інше — питаємо.
      */
-    private fun autoFromChannel(c: Prefs, addrBefore: String, groupBefore: String) {
+    private fun autoFromChannel(c: Prefs, before: Triple<String, String, RegionDef?>) {
+        val (addrBefore, groupBefore, regionBefore) = before
         val channel = c.channel
         Thread {
             var missing = false
@@ -585,7 +586,7 @@ open class MainActivity : Activity() {
                 // немає такого каналу (або він закритий) — Telegram віддає сторінку «Contact @…» без стрічки
                 missing = !Parser.isChannelPage(html)
                 if (missing) null
-                else ChannelAuto.detect(html, Parser.parseTelegram(html), c.regionDef, ChannelAuto.KyivApi.live)
+                else ChannelAuto.detect(html, Parser.parseTelegram(html), regionBefore, ChannelAuto.KyivApi.live)
             }.getOrNull()
             runOnUiThread {
                 if (isFinishing || c.channel != channel) return@runOnUiThread
@@ -604,6 +605,7 @@ open class MainActivity : Activity() {
                     newGroup?.let { c.group = it }
                     toast("З каналу — $what")
                     changed()
+                    if (c.regionDef == null) askRegion(c)
                 }
                 val conflict = (newAddr != null && addrBefore.isNotBlank()) || (newGroup != null && groupBefore.isNotBlank())
                 if (!conflict) doApply()
@@ -618,6 +620,15 @@ open class MainActivity : Activity() {
                     .show()
             }
         }.start()
+    }
+
+    /** Канал не каже, чия це група, а «1.1» у кожній області своя — без області графіка не буде. */
+    private fun askRegion(c: Prefs) {
+        val defs = RegionDef.entries
+        choose("Яка це область? У каналі не сказано", defs.map { it.title }) { i ->
+            c.setRegion(defs[i])
+            changed()
+        }
     }
 
     // ---------- вибір регіону / адреси ----------

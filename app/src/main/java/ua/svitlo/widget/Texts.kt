@@ -360,6 +360,24 @@ object Texts {
         }
     }
 
+    /**
+     * Цифри в центрі кола: скільки до зміни, а коли це невідомо (світла немає поза графіком, екстрені,
+     * відключень попереду немає) — скільки вже триває. Null, лише коли сказати справді нічого.
+     */
+    fun ringTime(snap: Snapshot?, now: ZonedDateTime, ui: UiState): Pair<Int, String>? {
+        countdown(snap, now, ui.kind)?.let { return it }
+        val since = snap?.since?.takeIf { ui.live } ?: return null
+        val min = Duration.between(since, now).toMinutes().coerceAtLeast(0).toInt()
+        return min to if (ui.kind == Kind.ON) "зі світлом" else "без світла"
+    }
+
+    /** Час великими цифрами в колі: «25хв», «2:16», від доби — «3 д». */
+    fun ringDigits(min: Int): String = when {
+        min >= 1440 -> "${min / 1440} д"
+        min >= 60 -> "${min / 60}:%02d".format(min % 60)
+        else -> "${min}хв"
+    }
+
     /** Коротка форма рядка «далі» для маленького віджета. */
     fun compact(next: String): String = next
         .replace("Хоча за графіком немає до", "графік: немає до")

@@ -30,7 +30,7 @@ object ChannelAuto {
     fun description(html: String): String = ogDescRe.find(html)?.groupValues?.get(1)?.let { Parser.htmlToText(it) } ?: ""
 
     private val groupRes = listOf(
-        Regex("""(?iu)(?:черга|черги|група|групи)(?:\s+відключень)?\s*[№#:]?\s*(\d{1,2})[.,](\d)\b"""),
+        Regex("""(?iu)(?:черга|черги|група|групи|(?<!\p{L})гр\.)(?:\s+відключень)?\s*[№#:]?\s*(\d{1,2})[.,](\d)\b"""),
         Regex("""(?iu)\b(\d{1,2})[.,](\d)\s*(?:черга|група)"""),
     )
 
@@ -82,17 +82,35 @@ object ChannelAuto {
      */
     fun detect(html: String, msgs: List<Parser.TgMsg>, region: RegionDef?, kyiv: KyivApi?): Found? {
         val h = hint(Parser.channelTitle(html) ?: "", description(html))
-        val reg = region ?: h.region ?: RegionDef.guess(msgs.joinToString("\n") { it.text })
+        val posts = msgs.joinToString("\n") { it.text }
+        val known = region ?: h.region ?: RegionDef.ofAddress(posts)
+        val reg = known ?: RegionDef.guess(posts)
         var group = h.group
         var address: String? = null
         var yasno = false
-        if (kyiv != null && h.street != null && h.house != null && (reg == null || reg == RegionDef.KYIV)) {
-            runCatching { lookupKyiv(h.street, h.house, kyiv) }.getOrNull()?.let { (a, g) ->
+        if (kyiv != null && h.street != null && h.house != null &&
+            (reg == null || reg == RegionDef.KYIV || (known == null && reg == RegionDef.KYIV_REGION))
+        ) {
+            // область лише з новин каналу — ще не доказ: віримо Києву, якщо збіглася й група
+            val sure = reg != RegionDef.KYIV_REGION
+            runCatching { lookupKyiv(h.street, h.house, kyiv) }.getOrNull()?.takeIf { sure || it.second == Parser.tgGroup(msgs) }?.let { (a, g) ->
                 address = a; group = g; yasno = true
             }
         }
         if (group == null) group = Parser.tgGroup(msgs)
         if (group == null && address == null) return null
-        return Found(group?.let { Parser.normalizeGroup(it) }, address, if (yasno) RegionDef.KYIV else reg, yasno)
+        return Found(group?.let { Parser.normalizeGroup(it) }, address, if (yasno) RegionDef.KYIV else reg ?: RegionDef.ofGroup(group), yasno)
+    }
+
+    /**
+     * До 10.3 новина ДТЕК «Київ та Київська область: екстрені…» робила київський будинок обласним —
+     * і графік був чужий. Повертає Київ (і адресу, якщо знайшлась), коли канал це підтверджує; інакше null.
+     */
+    fun kyivNotRegion(html: String, msgs: List<Parser.TgMsg>, group: String, kyiv: KyivApi?): Found? {
+        val posts = msgs.joinToString("\n") { it.text }
+        val own = RegionDef.ofAddress(posts)
+        if (own == RegionDef.KYIV || RegionDef.ofGroup(group) == RegionDef.KYIV) return Found(group, null, RegionDef.KYIV, false)
+        if (own != null || RegionDef.guess(posts) == RegionDef.KYIV_REGION) return null
+        return detect(html, msgs, null, kyiv)?.takeIf { it.fromYasno && it.group == group }
     }
 }

@@ -31,8 +31,28 @@ enum class RegionDef(
     companion object {
         fun byKey(k: String?): RegionDef? = entries.firstOrNull { it.key == k }
 
+        private const val CITY = """(?:м(?:\.|істо|іст[аі])\s*)?Ки(?:їв|єв[аіу]|євом)(?!\p{L})"""
+        private const val REGION = """(?:Київськ\p{L}+\s+обл\p{L}*\.?|Київщин\p{L}*)"""
+        private const val AND = """\s*(?:,|/|\+|&|та|і|й)\s*(?:(?:на|в|у)\s+)?"""
+
+        /** «Київ та Київська область: екстрені…», «у Києві та на Київщині» — новина для всіх: чий це будинок, не каже. */
+        private val bothRe = Regex("$CITY$AND$REGION|$REGION$AND$CITY")
+
+        /** Підпис самого СвітлоБота: «м. Київ, бул. Бикова, 4 · черга 1.1», «ДТЕК повідомляє · Київ». */
+        private val ownRe = Regex("""(?:(м\. Київ|Київська обл)[^\n·]{0,120}·\s*черга)|(?:повідомляє\s*·\s*(Київ(?!\p{L})|Київськ))""")
+
+        /** Область, прямо названа в адресі будинку. Надійно, на відміну від новин, які канал пересилає. */
+        fun ofAddress(text: String): RegionDef? = ownRe.findAll(bothRe.replace(text, " ")).lastOrNull()?.let {
+            if ((it.groupValues[1] + it.groupValues[2]).contains("Київськ")) KYIV_REGION else KYIV
+        }
+
+        /** Черги від 7 до 60 є лише в Києві: в областях їх 6, у ЦЕК Дніпра — від 1001. */
+        fun ofGroup(group: String?): RegionDef? = KYIV.takeIf { group?.substringBefore('.')?.toIntOrNull() in 7..99 }
+
         /** Здогадка за текстом постів СвітлоБота («м. Київ, …»). */
-        fun guess(text: String): RegionDef? = when {
+        fun guess(posts: String): RegionDef? = ofAddress(posts) ?: guessNews(bothRe.replace(posts, " "))
+
+        private fun guessNews(text: String): RegionDef? = when {
             text.contains("Чернігівобленерго") -> CHERNIHIV // «Графік відключень світла від Чернігівобленерго на сьогодні»
             Regex("""Київська\s+обл""").containsMatchIn(text) -> KYIV_REGION
             text.contains("м. Київ") -> KYIV

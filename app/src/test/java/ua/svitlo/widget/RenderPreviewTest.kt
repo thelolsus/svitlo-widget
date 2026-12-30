@@ -130,6 +130,13 @@ class RenderPreviewTest {
         shot("18_tall_narrow", "svitlobot_x", real, dp = 330 to 212)
         shot("18_phone_large", "svitlobot_x", real, size = WSize.LARGE, dp = 348 to 390)
         shot("18_phone_small", "svitlobot_x", real, size = WSize.SMALL, dp = 156 to 77)
+        // світла немає поза графіком: у колі — скільки вже без світла
+        val later = DaySchedule(now.toLocalDate(), listOf(Range(minOf(1380, nm + 60), 1440)), "ScheduleApplies", "yasno")
+        val out = snap(false, false).copy(today = later, since = now.minusMinutes(136))
+        for ((n, z, d) in listOf(Triple("medium", WSize.MEDIUM, 401 to 212), Triple("small", WSize.SMALL, 156 to 77), Triple("tiny", WSize.TINY, 77 to 77))) {
+            shot("19_unplanned_$n", "svitlobot_x", out, size = z, dp = d)
+        }
+        shot("19_days_medium", "svitlobot_x", out.copy(since = now.minusDays(3)), dp = 401 to 212)
         s.lightTheme = true
         s.opacity = 90
         shot("12_medium_light_timer", "svitlobot_x", snap(false, false))

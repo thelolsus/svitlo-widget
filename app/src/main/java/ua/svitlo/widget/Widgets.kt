@@ -462,16 +462,15 @@ object Widgets {
             c.drawText(label, cx + (tr * cos(a)).toFloat(), cx + (tr * sin(a)).toFloat() + 8f, tick)
         }
 
-        val countdown = if (timer && ui != null) Texts.countdown(snap, now, kind) else null
-        if (countdown != null) {
+        val time = if (timer && ui != null) Texts.ringTime(snap, now, ui) else null
+        if (time != null) {
             val big = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = t.text
-                textSize = (if (countdown.first >= 600) 64f else 76f) * (if (tiny) 1.3f else 1f)
+                textSize = (if (time.first in 600 until 1440) 64f else 76f) * (if (tiny) 1.3f else 1f)
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            val txt = if (countdown.first >= 60) "${countdown.first / 60}:%02d".format(countdown.first % 60) else "${countdown.first}хв"
-            c.drawText(txt, cx, cx + if (tiny) 24f else 18f, big)
+            c.drawText(Texts.ringDigits(time.first), cx, cx + if (tiny) 24f else 18f, big)
             val lab = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (ui?.offSchedule == true) t.amber else acc
                 textSize = if (tiny) 34f else 26f
@@ -479,7 +478,7 @@ object Widgets {
                 typeface = Typeface.DEFAULT_BOLD
             }
             // у 1×1 «до кінця відкл.» не влазить — коротше
-            val label = if (tiny && countdown.second == "до кінця відкл.") "до кінця" else countdown.second
+            val label = if (tiny && time.second == "до кінця відкл.") "до кінця" else time.second
             c.drawText(label, cx, cx + if (tiny) 74f else 56f, lab)
         } else {
             // куля з іконки; під нею — номер групи
