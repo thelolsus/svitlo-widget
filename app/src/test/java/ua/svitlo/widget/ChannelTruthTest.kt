@@ -69,6 +69,32 @@ class ChannelTruthTest {
         assertEquals(true, ev.on)
     }
 
+    /** Скарга 01.01.2027: світла немає з 30.12 22:31, бот мовчить, бо нічого не змінилось, — а ми перейшли на графік. */
+    @Test
+    fun longOutageStaysFromChannel() {
+        val p = prefs()
+        val off = at(30, 22, 31)
+        val msgs = listOf(post(10, at(30, 16, 31), "🟢 16:30 Світло з'явилося"), post(11, at(30, 22, 32), "🔴 22:31 Світло зникло"))
+        val day = listOf(Range(0, 210), Range(390, 750), Range(990, 1350))
+        val scheds = listOf(30, 31).associate { LocalDate.of(2026, 12, it) to day } + (LocalDate.of(2027, 1, 1) to day)
+        fun doubt(now: ZonedDateTime, m: List<Parser.TgMsg>?) = Repo.channelDoubt(p, ch, off, m, null, now, scheds)
+        val now = at(31, 10, 2).plusDays(1)
+        assertNull("канал відкрився й каже «немає»", doubt(now, msgs))
+        // канал саме зараз не відкрився, але чверть години тому ми його бачили — теж віримо
+        p.setMark("tgSeen", "$ch|${ms(now.minusMinutes(15))}")
+        assertNull(doubt(now, null))
+        // не відкривається давно — світло могло й з'явитися, а ми не знаємо
+        p.setMark("tgSeen", "$ch|${ms(at(31, 0, 5))}")
+        assertEquals("Канал: не бачу новин про світло з 31.12 00:05. Показую за графіком.", doubt(now, null))
+        // чужа позначка від іншого каналу не рахується
+        p.setMark("tgSeen", "svitlobot_other|${ms(now)}")
+        assertTrue(doubt(now, null)!!.contains("з 30.12 22:31"))
+        // три доби цілковитої тиші — бот таки не працює; але якщо він публікує графіки — живий
+        val later = off.plusDays(3).plusHours(1)
+        assertTrue(doubt(later, msgs)!!.contains("схоже, не працює"))
+        assertNull(doubt(later, msgs + post(12, later.minusHours(5), "🗓 Графік відключень на сьогодні, група 1.1\n00:00 - 03:30")))
+    }
+
     @Test
     fun networkFailureDoesNotEraseWhatWeKnow() {
         val p = prefs()

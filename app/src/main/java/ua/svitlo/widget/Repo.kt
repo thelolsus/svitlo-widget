@@ -491,15 +491,16 @@ object Repo {
         if (live?.on != null && live.on != liveOn && (liveSince == null || live.at.isAfter(liveSince))) {
             liveOn = live.on; liveSince = null; liveNext = null
         }
-        // Канал завис на «світла немає» (за графіком минули відключення, а постів немає) — віримо Yasno/ДТЕК.
-        // Тиша після «світло є» — не поломка: світло просто не вимикали (про паузу бот пише сам).
+        // «Світла немає» з каналу головніше за графік, скільки б воно не тривало. Виняток — channelDoubt.
         val scheds = cfg.schedHistory.toMutableMap().apply {
             todayS?.let { put(it.date, it.ranges) }
             tomorrowS?.let { put(it.date, it.ranges) }
         }
-        val stale = channel.isNotBlank() && liveOn == false && Parser.channelStale(liveSince, now, scheds)
-        if (stale) {
-            errors += "Канал: останній пост про світло ${liveSince?.let { Texts.time(it, now) }} — бот каналу, схоже, не працює. Показую за графіком."
+        val doubt = if (channel.isBlank() || liveOn != false) null else
+            liveSince?.let { channelDoubt(cfg, channel, it, msgs, live?.takeIf { l -> l.on == false }?.at, now, scheds) }
+        if (!msgs.isNullOrEmpty()) cfg.setMark("tgSeen", "$channel|${now.toInstant().toEpochMilli()}")
+        if (doubt != null) {
+            errors += doubt
             liveOn = null; liveSince = null; liveNext = null
         }
         // Напруга — лише якщо канал її публікує (СвітлоБот з вимірюванням напруги)
@@ -549,6 +550,28 @@ object Repo {
         cfg.rememberSchedule(snap.tomorrow, today)
         runCatching { Notifier.onUpdate(ctx, cfg, snap, now) }
         return snap
+    }
+
+    /**
+     * Чому не віримо «світла немає» з каналу; null — віримо.
+     *  • канал відкрився — віримо, доки бот не мовчить кілька діб поспіль (Parser.channelSilent);
+     *  • не відкрився — віримо, доки за графіком не минуло кілька відключень, відколи ми востаннє його бачили.
+     * Для «світло є» не потрібно: тиша означає, що світло просто не вимикали (про паузу бот пише сам).
+     */
+    internal fun channelDoubt(
+        cfg: Prefs, channel: String, since: ZonedDateTime, msgs: List<Parser.TgMsg>?, pinnedAt: ZonedDateTime?,
+        now: ZonedDateTime, scheds: Map<LocalDate, List<Range>>,
+    ): String? {
+        if (!msgs.isNullOrEmpty()) {
+            val botAt = listOfNotNull(Parser.channelState(msgs)?.at, pinnedAt).maxOrNull()
+            if (!Parser.channelSilent(since, botAt, now)) return null
+            return "Канал: останній пост про світло ${Texts.time(since, now)} — бот каналу, схоже, не працює. Показую за графіком."
+        }
+        val p = cfg.mark("tgSeen").orEmpty().split('|')
+        val seen = p.getOrNull(1)?.toLongOrNull()?.takeIf { p[0] == channel }?.let { java.time.Instant.ofEpochMilli(it).atZone(KYIV) }
+        val known = listOfNotNull(since, seen).max()
+        if (!Parser.outagesMissed(known, now, scheds)) return null
+        return "Канал: не бачу новин про світло з ${Texts.time(known, now)}. Показую за графіком."
     }
 
     /** Відколи канал на технічній перерві (null — працює). Пам'ятаємо: у каналах-групах пост швидко зникає зі сторінки. */

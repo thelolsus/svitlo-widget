@@ -165,15 +165,18 @@ class ParserTest {
     fun channelStaleness() {
         val day = LocalDate.of(2026, 12, 2)
         val sched = mapOf(day to listOf(Range(0, 180), Range(390, 600), Range(1110, 1320)))
-        // останній пост 27.11 — 5 днів тому: канал мовчить, віримо графіку
-        assertTrue(Parser.channelStale(k(21, 43, 27).withMonth(11), k(10), sched))
-        // пост о 03:05, минуло одне відключення 06:30–10:00 без постів — ще віримо (світло могли й не вимкнути)
-        assertEquals(false, Parser.channelStale(k(3, 5), k(10, 30), sched))
-        // о 23:00 — минуло вже два: 06:30–10:00 і 18:30–22:00 — канал не працює
-        assertTrue(Parser.channelStale(k(3, 5), k(23), sched))
-        // свіжа подія — довіряємо
-        assertEquals(false, Parser.channelStale(k(9), k(10), sched))
-        assertEquals(false, Parser.channelStale(null, k(10), sched))
+        // канал не відкривається з 03:05, минуло одне відключення 06:30–10:00 — ще віримо
+        assertEquals(false, Parser.outagesMissed(k(3, 5), k(10, 30), sched))
+        // о 23:00 — минуло вже два: 06:30–10:00 і 18:30–22:00
+        assertTrue(Parser.outagesMissed(k(3, 5), k(23), sched))
+        assertEquals(false, Parser.outagesMissed(k(9), k(10), sched))
+        // канал відкрився: останній пост 27.11 — 5 днів тому, бот мовчить
+        val old = k(21, 43, 27).withMonth(11)
+        assertTrue(Parser.channelSilent(old, null, k(10)))
+        // …але графіки публікує — працює, просто світла досі немає
+        assertEquals(false, Parser.channelSilent(old, k(0, 5), k(10)))
+        // дві доби без світла й без жодного поста — ще не поломка
+        assertEquals(false, Parser.channelSilent(k(10), null, k(10, 0, 4)))
     }
 
     @Test
@@ -602,6 +605,10 @@ class ParserTest {
         val free = sched.copy(today = sched.today!!.copy(ranges = emptyList()), tomorrow = null)
         assertEquals(136 to "зі світлом", ring(true, free))
         assertEquals(136 to "без світла", ring(false, free))
+        // без світла вже 1 д 11 год, а графік обіцяє його за 2:28 — рахуємо те, що знаємо напевно
+        val long = sched.copy(powerOn = false, since = now.minusMinutes(2131), today = sched.today!!.copy(ranges = listOf(Range(600, 895))))
+        assertEquals(2131 to "без світла", Texts.ringTime(long, now, Texts.state(long, now, true)))
+        assertEquals(148 to "до світла", Texts.countdown(long.copy(powerOn = null, since = null), now, Kind.OFF))
         // без каналу й відключень рахувати нема від чого
         assertEquals(null, Texts.ringTime(free, now, Texts.state(free, now, false)))
         assertEquals(listOf("25хв", "2:16", "23:59", "1 д", "3 д"), listOf(25, 136, 1439, 1440, 4400).map(Texts::ringDigits))

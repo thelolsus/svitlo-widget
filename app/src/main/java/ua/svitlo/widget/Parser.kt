@@ -288,14 +288,22 @@ object Parser {
         return null
     }
 
+    /** Скільки діб бот має не писати нічого взагалі, щоб вважати його непрацюючим. */
+    const val SILENT_DAYS = 3L
+
     /**
-     * Канал показує «світла немає», але пост давній, а відтоді за графіком минуло кілька відключень
-     * і жодного «Світло зникло/з'явилося». Тоді йому не віримо — показуємо за Yasno/ДТЕК.
-     * Для «світло є» не застосовується: тиша означає, що світло просто не вимикали.
-     * scheds — графіки по днях (історія + сьогодні/завтра).
+     * Канал відкрився, у ньому «світла немає», але бот мовчить уже [SILENT_DAYS] доби — не лише про світло,
+     * а й про графік чи напругу. Коротша тиша — не поломка: світла може не бути й добу, і дві, а бот пише лише про зміни.
+     * botAt — останній пост бота будь-якого виду.
      */
-    fun channelStale(lastAt: ZonedDateTime?, now: ZonedDateTime, scheds: Map<LocalDate, List<Range>>): Boolean {
-        if (lastAt == null) return false
+    fun channelSilent(lastAt: ZonedDateTime, botAt: ZonedDateTime?, now: ZonedDateTime): Boolean =
+        Duration.between(listOfNotNull(lastAt, botAt).max(), now).toHours() >= SILENT_DAYS * 24
+
+    /**
+     * Канал не відкривається: чи могло світло з'явитися, поки ми його не бачимо — відтоді за графіком минуло
+     * кілька відключень. lastAt — коли востаннє знали стан напевно, scheds — графіки по днях (історія + сьогодні/завтра).
+     */
+    fun outagesMissed(lastAt: ZonedDateTime, now: ZonedDateTime, scheds: Map<LocalDate, List<Range>>): Boolean {
         val age = Duration.between(lastAt, now)
         if (age.toHours() >= 48) return true
         // відключення в абсолютному часі; 22:30–24:00 + 00:00–03:30 — одне

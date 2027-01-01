@@ -351,6 +351,8 @@ object Texts {
     /** Таймер для кола/маленького віджета: (хвилини, підпис) або null, коли рахувати нема до чого. */
     fun countdown(snap: Snapshot?, now: ZonedDateTime, kind: Kind): Pair<Int, String>? {
         if (snap == null) return null
+        // світла немає вже понад добу — графік явно не діє, тож «2:28 до світла» було б вигадкою
+        if (kind == Kind.OFF && snap.powerOn == false && snap.since != null && Duration.between(snap.since, now).toHours() >= 24) return null
         val nowMin = now.hour * 60 + now.minute
         val ranges = absRanges(snap, now).filter { !it.possible }
         val cur = ranges.firstOrNull { nowMin >= it.start && nowMin < it.end }

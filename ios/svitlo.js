@@ -8,7 +8,7 @@
 // Запусти скрипт у Scriptable, щоб налаштувати адресу/канал. Потім додай віджет Scriptable на екран і вибери цей скрипт.
 // Кілька адрес: у налаштуваннях віджета (Parameter) впиши назву адреси, напр. «Батьки».
 
-const VERSION = 22
+const VERSION = 23
 const UPDATE_REPO = "__UPDATE_REPO__" // підставляється при релізі
 const UPDATE_BASE = UPDATE_REPO.includes("/") && !UPDATE_REPO.startsWith("__")
   ? `https://github.com/${UPDATE_REPO}/releases/latest/download` : null
@@ -400,10 +400,22 @@ function channelState(msgs) {
   return null
 }
 
-// Канал завис на «світла немає»: подій давно немає, а за графіком минули відключення — віримо Yasno/ДТЕК.
-// Тиша після «світло є» — не поломка: світло просто не вимикали (про паузу бот пише сам).
-function channelStale(lastAt, now, scheds) {
-  if (!lastAt) return false
+// Чому не віримо «світла немає» з каналу; null — віримо, скільки б воно не тривало: бот пише лише про зміни.
+//  • канал відкрився — сумніваємось, коли бот не пише взагалі нічого вже 3 доби (ні світла, ні графіка, ні напруги);
+//  • не відкрився — коли за графіком минуло кілька відключень, відколи ми востаннє його бачили.
+// Для «світло є» не потрібно: тиша означає, що світло просто не вимикали (про паузу бот пише сам).
+function channelDoubt(since, msgs, pinnedAt, seenAt, now, scheds) {
+  const latest = (...d) => new Date(Math.max(...d.filter(Boolean).map(x => new Date(x).getTime())))
+  if (msgs && msgs.length) {
+    const st = channelState(msgs)
+    if (now - latest(since, st && st.at, pinnedAt) < 3 * 24 * 3600000) return null
+    return `Канал: останній пост про світло ${fmtTime(since, now)} — бот каналу, схоже, не працює. Показую за графіком.`
+  }
+  const known = latest(since, seenAt)
+  return outagesMissed(known, now, scheds) ? `Канал: не бачу новин про світло з ${fmtTime(known, now)}. Показую за графіком.` : null
+}
+
+function outagesMissed(lastAt, now, scheds) {
   const ageH = (now - lastAt) / 3600000
   if (ageH >= 48) return true
   const wins = []
@@ -779,14 +791,18 @@ async function refresh() {
     powerOn = live.on; since = null; tgNext = null
   }
   const todayS = pick(today, prevToday), tomorrowS = pick(ymd(addDays(now, 1)), prev.tomorrow)
+  // коли канал востаннє відкрився
+  let tgSeen = prev.tgSeen && prev.tgSeen.ch === cfg.channel ? prev.tgSeen : null
   if (cfg.channel && since && powerOn === false) {
     const scheds = Object.assign({}, prev.schedHist || {})
     for (const d of [todayS, tomorrowS]) if (d) scheds[d.date] = d.ranges
-    if (channelStale(new Date(since), now, scheds)) {
-      errors.push(`Канал: останній пост про світло ${fmtTime(new Date(since), now)} — бот каналу, схоже, не працює. Показую за графіком.`)
+    const doubt = channelDoubt(new Date(since), msgs, live && live.on === false ? live.at : null, tgSeen && tgSeen.at, now, scheds)
+    if (doubt) {
+      errors.push(doubt)
       powerOn = null; since = null; tgNext = null
     }
   }
+  if (msgs && msgs.length) tgSeen = { ch: cfg.channel, at: now.toISOString() }
   // «Наступне планове: …» з поста стосується найближчої доби — зі старого поста не показуємо
   if (tgNext && !(since && now - new Date(since) < 24 * 3600000)) tgNext = null
   // напруга — лише якщо канал її публікує
@@ -824,6 +840,7 @@ async function refresh() {
     evMiss: st.evMiss,
     lastEvt,
     liveMsg,
+    tgSeen,
     paused,
     powerOn,
     since,
@@ -985,7 +1002,9 @@ function uiState(snap, now) {
   const hard = ranges.filter(r => !r.p)
   const hcur = hard.find(r => nowMin >= r.s && nowMin < r.e)
   let countdown = null
-  if (kind === "off" && hcur) countdown = { m: hcur.e - nowMin, label: "до світла" }
+  // світла немає вже понад добу — графік явно не діє, тож «2:28 до світла» було б вигадкою
+  const longOff = live && kind === "off" && snap.since && now - new Date(snap.since) >= 24 * 3600000
+  if (kind === "off" && hcur && !longOff) countdown = { m: hcur.e - nowMin, label: "до світла" }
   else if (kind === "on" && !hcur) { const u = hard.find(r => r.s > nowMin); if (u) countdown = { m: u.s - nowMin, label: "до відкл." } }
   // у колі: коли до зміни рахувати нема до чого (світла немає поза графіком, екстрені) — скільки вже триває
   const ringTime = countdown || (live && snap.since ? { m: Math.max(0, Math.floor((now - new Date(snap.since)) / 60000)), label: kind === "on" ? "зі світлом" : "без світла" } : null)
